@@ -401,8 +401,7 @@ class WalletController extends Controller
     {
         $request->validate([
             'amount' => 'required|numeric|min:1000|max:5000000',
-            'bank_code' => 'nullable|string',
-            'account_number' => 'nullable|string',
+            'payout_destination_id' => 'required|integer',
         ]);
 
         $user = Auth::user();
@@ -417,7 +416,14 @@ class WalletController extends Controller
         }
 
         $result = app(\App\Services\CommercialTransactionService::class)
-            ->executePayoutReservation($user, $amountKobo, (string) $idempotencyKey);
+            ->executePayoutReservation($user, $amountKobo, (string) $idempotencyKey, (int) $request->payout_destination_id);
+
+        if (($result['success'] ?? false) && isset($result['transaction_reference'])) {
+            $submission = app(\App\Services\CommercialTransactionService::class)
+                ->submitReservedPayout($result['transaction_reference']);
+            $result['payout_status'] = $submission['payout_status'] ?? $result['payout_status'];
+            $result['provider_transfer_id'] = $submission['provider_transfer_id'] ?? null;
+        }
 
         return response()->json($result, (int) ($result['status'] ?? 422));
     }

@@ -87,8 +87,13 @@ if (($argv[1] ?? '') === '--worker') {
     }
 
     if ($scenario === 'payout_reserve') {
-        $amountKobo = (int) ($extra !== '' ? $extra : 400000);
-        $res = $svc->executePayoutReservation($user, $amountKobo, $idemKey);
+        $parts = $extra !== '' ? explode(',', $extra) : [];
+        $amountKobo = (int) ($parts[0] ?? 400000);
+        $destinationId = isset($parts[1]) ? (int) $parts[1] : null;
+        if (!$destinationId) {
+            $destinationId = App\Models\PayoutDestination::where('user_id', $user->id)->where('is_authorized', true)->value('id');
+        }
+        $res = $svc->executePayoutReservation($user, $amountKobo, $idemKey, $destinationId);
         echo "W{$workerId}:" . ($res['success'] ? 'APPROVED' : ($res['error_code'] ?? 'REJECTED')) . "\n";
         exit(0);
     }
@@ -381,6 +386,13 @@ try {
         'user_id' => $fin1User->id, 'balance' => '5000.00', 'available_balance' => '5000.00',
         'currency' => 'NGN', 'status' => 'active',
     ]);
+    App\Models\PayoutDestination::create([
+        'user_id' => $fin1User->id, 'bank_code' => '058', 'bank_name' => 'GTBank',
+        'account_number_last4' => '7890', 'account_number_hash' => hash('sha256', '1234567890|' . $fin1User->id),
+        'account_name_verified' => 'FIN1 Payout Driver', 'verification_status' => 'verified',
+        'provider' => 'paystack', 'provider_verification_reference' => 'NUBAN_FIN1',
+        'recipient_code' => 'RCP_FIN1', 'verified_at' => now(), 'is_authorized' => true,
+    ]);
     [$fin1A, $fin1B] = runConcurrentPair(
         "php \"{$script}\" --worker payout_reserve 1 {$fin1User->id} 0 \"\" FIN1_A 400000",
         "php \"{$script}\" --worker payout_reserve 2 {$fin1User->id} 0 \"\" FIN1_B 400000",
@@ -438,25 +450,72 @@ try {
         'name' => 'FIN11 Reconcile User', 'email' => 'fin11@example.test', 'phone' => '+2348055559999',
         'password' => bcrypt('password'), 'role_id' => $fin1Role->id, 'is_active' => true,
     ]);
+    App\Models\Driver::create(['user_id' => $fin11User->id, 'status' => 'active', 'has_vehicle' => true]);
     $fin11Wallet = App\Models\Wallet::create([
         'user_id' => $fin11User->id, 'balance' => '5000.00', 'available_balance' => '5000.00',
         'currency' => 'NGN', 'status' => 'active',
     ]);
-    $fin11Payout = $txSvc->executePayoutReservation($fin11User->fresh(), 400000, 'FIN11_RESERVE');
+    $fin11Dest = App\Models\PayoutDestination::create([
+        'user_id' => $fin11User->id, 'bank_code' => '058', 'bank_name' => 'GTBank',
+        'account_number_last4' => '1111', 'account_number_hash' => hash('sha256', '1234561111'),
+        'account_name_verified' => 'FIN11 Reconcile User', 'verification_status' => 'verified',
+        'provider' => 'paystack', 'provider_verification_reference' => 'NUBAN_FIN11',
+        'recipient_code' => 'RCP_FIN11', 'verified_at' => now(), 'is_authorized' => true,
+    ]);
+    $fin11Payout = $txSvc->executePayoutReservation($fin11User->fresh(), 400000, 'FIN11_RESERVE', $fin11Dest->id);
     $fin11Success = $txSvc->reconcilePayout($fin11Payout['transaction_reference'], 'settled', $fin11Payout['transaction_reference'], 400000, 'NGN');
-    $fin11SuccessRepeat = $txSvc->reconcilePayout($fin11Payout['transaction_reference'], 'settled');
+    $fin11SuccessRepeat = $txSvc->reconcilePayout($fin11Payout['transaction_reference'], 'settled', $fin11Payout['transaction_reference'], 400000, 'NGN');
     $fin11FailUser = App\Models\User::create([
         'name' => 'FIN11 Failure User', 'email' => 'fin11fail@example.test', 'phone' => '+2348055569999',
         'password' => bcrypt('password'), 'role_id' => $fin1Role->id, 'is_active' => true,
     ]);
+    App\Models\Driver::create(['user_id' => $fin11FailUser->id, 'status' => 'active', 'has_vehicle' => true]);
     $fin11FailWallet = App\Models\Wallet::create([
         'user_id' => $fin11FailUser->id, 'balance' => '5000.00', 'available_balance' => '5000.00',
         'currency' => 'NGN', 'status' => 'active',
     ]);
-    $fin11FailPayout = $txSvc->executePayoutReservation($fin11FailUser->fresh(), 400000, 'FIN11_FAIL_RESERVE');
+    $fin11FailDest = App\Models\PayoutDestination::create([
+        'user_id' => $fin11FailUser->id, 'bank_code' => '058', 'bank_name' => 'GTBank',
+        'account_number_last4' => '9999', 'account_number_hash' => hash('sha256', '1234569999'),
+        'account_name_verified' => 'FIN11 Failure User', 'verification_status' => 'verified',
+        'provider' => 'paystack', 'provider_verification_reference' => 'NUBAN_FIN11_FAIL',
+        'recipient_code' => 'RCP_FIN11_FAIL', 'verified_at' => now(), 'is_authorized' => true,
+    ]);
+    $fin11FailPayout = $txSvc->executePayoutReservation($fin11FailUser->fresh(), 400000, 'FIN11_FAIL_RESERVE', $fin11FailDest->id);
     $fin11Failed = $txSvc->reconcilePayout($fin11FailPayout['transaction_reference'], 'failed', $fin11FailPayout['transaction_reference'], 400000, 'NGN');
-    $fin11FailedRepeat = $txSvc->reconcilePayout($fin11FailPayout['transaction_reference'], 'failed');
+    $fin11FailedRepeat = $txSvc->reconcilePayout($fin11FailPayout['transaction_reference'], 'failed', $fin11FailPayout['transaction_reference'], 400000, 'NGN');
     $fin11FailAvail = (string) $fin11FailWallet->fresh()->available_balance;
+
+    // FIN-12: same payout idempotency key with conflicting destination payload
+    $fin12Role = App\Models\Role::firstOrCreate(['slug' => 'driver'], ['name' => 'Driver', 'description' => 'Driver']);
+    $fin12User = App\Models\User::create([
+        'name' => 'FIN12 Conflict User', 'email' => 'fin12@example.test', 'phone' => '+2348055570000',
+        'password' => bcrypt('password'), 'role_id' => $fin12Role->id, 'is_active' => true,
+    ]);
+    App\Models\Driver::create(['user_id' => $fin12User->id, 'status' => 'active', 'has_vehicle' => true]);
+    $fin12Wallet = App\Models\Wallet::create([
+        'user_id' => $fin12User->id, 'balance' => '10000.00', 'available_balance' => '10000.00',
+        'currency' => 'NGN', 'status' => 'active',
+    ]);
+    $fin12DestA = App\Models\PayoutDestination::create([
+        'user_id' => $fin12User->id, 'bank_code' => '058', 'bank_name' => 'GTBank',
+        'account_number_last4' => '1111', 'account_number_hash' => hash('sha256', '1234561111'),
+        'account_name_verified' => 'FIN12 A', 'verification_status' => 'verified',
+        'provider' => 'paystack', 'provider_verification_reference' => 'NUBAN_FIN12_A',
+        'recipient_code' => 'RCP_FIN12_A', 'verified_at' => now(), 'is_authorized' => true,
+    ]);
+    $fin12DestB = App\Models\PayoutDestination::create([
+        'user_id' => $fin12User->id, 'bank_code' => '057', 'bank_name' => 'Zenith',
+        'account_number_last4' => '2222', 'account_number_hash' => hash('sha256', '1234562222'),
+        'account_name_verified' => 'FIN12 B', 'verification_status' => 'verified',
+        'provider' => 'paystack', 'provider_verification_reference' => 'NUBAN_FIN12_B',
+        'recipient_code' => 'RCP_FIN12_B', 'verified_at' => now(), 'is_authorized' => true,
+    ]);
+    [$fin12A, $fin12B] = runConcurrentPair(
+        "php \"{$script}\" --worker payout_reserve 1 {$fin12User->id} 0 \"\" FIN12_SHARED 400000,{$fin12DestA->id}",
+        "php \"{$script}\" --worker payout_reserve 2 {$fin12User->id} 0 \"\" FIN12_SHARED 400000,{$fin12DestB->id}",
+        $root, $childEnv
+    );
 
     echo "ENGINE={$ver}\n";
     echo "RESTRICTED_USER={$cfg['user']}@{$cfg['host']}\n";
@@ -471,6 +530,7 @@ try {
     echo "FIN02={$fin2A} | {$fin2B} | DEPOSITS={$fin2Deposits} | AVAIL={$fin2Avail}\n";
     echo "FIN09={$fin9A} | {$fin9B} | REFUNDS={$fin9Refunds}\n";
     echo "FIN11_SUCCESS={$fin11Success['final_status']} | REPLAY={$fin11SuccessRepeat['final_status']} | FAIL={$fin11Failed['final_status']} | FAIL_REPLAY={$fin11FailedRepeat['final_status']} | FAIL_AVAIL={$fin11FailAvail}\n";
+    echo "FIN12={$fin12A} | {$fin12B}\n";
 
     $pass = (
         $balFin04 === '50.00'
@@ -497,6 +557,8 @@ try {
         && ($fin11Failed['final_status'] ?? '') === 'failed'
         && ($fin11FailedRepeat['idempotent_replay'] ?? false) === true
         && (float) $fin11FailAvail === 5000.00
+        && (str_contains($fin12A, 'APPROVED') || str_contains($fin12B, 'APPROVED'))
+        && (str_contains($fin12A, 'IDEMPOTENCY_CONFLICT') || str_contains($fin12B, 'IDEMPOTENCY_CONFLICT'))
     );
     echo 'RESTRICTED_CONCURRENCY_STATUS=' . ($pass ? 'PASS' : 'FAIL') . "\n";
     exit($pass ? 0 : 1);

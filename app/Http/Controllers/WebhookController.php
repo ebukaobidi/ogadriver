@@ -116,20 +116,16 @@ class WebhookController extends Controller
             return null;
         }
 
-        $email = strtolower(trim($data['customer']['email'] ?? ''));
         $accountNumber = (string) (
             $data['dedicated_account']['account_number']
-            ?? $data['dedicated_account']['account_number']
+            ?? $data['dedicated_account_number']
             ?? ''
         );
-
-        $user = null;
-        if ($accountNumber !== '') {
-            $user = \App\Models\User::where('virtual_account_number', $accountNumber)->first();
+        if ($accountNumber === '') {
+            Log::warning('DVA deposit without authoritative dedicated account number', ['reference' => $reference]);
+            return null;
         }
-        if (!$user && $email !== '') {
-            $user = \App\Models\User::where('email', $email)->first();
-        }
+        $user = \App\Models\User::where('virtual_account_number', $accountNumber)->first();
         if (!$user) {
             Log::warning('DVA deposit for unknown customer email', ['reference' => $reference, 'email' => $email]);
             return null;

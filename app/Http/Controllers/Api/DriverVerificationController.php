@@ -7,6 +7,7 @@ use App\Ai\Agents\DocumentVerificationAgent;
 use App\Services\NINVerificationService;
 use App\Services\PaystackTransferService;
 use App\Models\Driver;
+use App\Models\PayoutDestination;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Storage;
 
@@ -143,14 +144,44 @@ class DriverVerificationController extends Controller
                 'message' => 'Bank account verification provider is currently unavailable or account could not be resolved.',
             ], 422);
         }
+        $recipientCode = $paystackService->createRecipient(
+            (string) $resolved['account_name'],
+            (string) $request->account_number,
+            (string) $request->bank_code
+        );
+        if (!$recipientCode) {
+            return response()->json([
+                'success' => false,
+                'status' => 'provider_unavailable',
+                'message' => 'Provider verification succeeded but payout beneficiary creation failed.',
+            ], 422);
+        }
+        $accountNumber = (string) $request->account_number;
+        $hash = hash('sha256', $accountNumber);
+        $destination = PayoutDestination::updateOrCreate(
+            ['user_id' => $request->user()->id, 'account_number_hash' => $hash],
+            [
+                'bank_code' => (string) $request->bank_code,
+                'bank_name' => (string) ($resolved['bank_name'] ?? ''),
+                'account_number_last4' => substr($accountNumber, -4),
+                'account_name_verified' => (string) $resolved['account_name'],
+                'verification_status' => 'verified',
+                'provider' => 'paystack',
+                'provider_verification_reference' => 'NUBAN_' . strtoupper(hash('sha256', $accountNumber . '|' . $request->bank_code)),
+                'recipient_code' => $recipientCode,
+                'verified_at' => now(),
+                'is_authorized' => true,
+            ]
+        );
 
         return response()->json([
             'success' => true,
             'message' => 'Bank account resolved and verified successfully.',
             'data' => [
-                'account_number' => $request->account_number,
-                'bank_code' => $request->bank_code,
-                'account_name' => $resolved['account_name'],
+                'payout_destination_id' => $destination->id,
+                'account_number_last4' => $destination->account_number_last4,
+                'bank_code' => $destination->bank_code,
+                'account_name' => $destination->account_name_verified,
                 'verified' => true,
                 'verified_at' => now()->toIso8601String(),
             ]

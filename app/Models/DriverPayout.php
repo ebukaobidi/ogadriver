@@ -25,6 +25,12 @@ class DriverPayout extends Model
         'provider_reference',
         'submitted_at',
         'settled_at',
+        'payout_destination_id',
+        'provider_transfer_id',
+        'submission_status',
+        'submission_claimed_at',
+        'submission_attempted_at',
+        'provider_acknowledged_at',
     ];
 
     protected function casts(): array
@@ -34,6 +40,9 @@ class DriverPayout extends Model
             'metadata' => 'array',
             'submitted_at' => 'datetime',
             'settled_at' => 'datetime',
+            'submission_claimed_at' => 'datetime',
+            'submission_attempted_at' => 'datetime',
+            'provider_acknowledged_at' => 'datetime',
         ];
     }
 

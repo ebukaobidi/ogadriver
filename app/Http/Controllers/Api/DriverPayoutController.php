@@ -7,6 +7,7 @@ use Illuminate\Http\Request;
 use App\Models\Driver;
 use App\Models\Wallet;
 use App\Models\DriverPayout;
+use App\Models\PayoutDestination;
 use App\Services\PaystackTransferService;
 use Illuminate\Support\Str;
 use Illuminate\Support\Facades\DB;
@@ -139,38 +140,55 @@ class DriverPayoutController extends Controller
         }
 
         if (!$resolved || empty($resolved['account_name'])) {
-            // If Paystack returns null for invalid NUBAN in Nigeria, check if user is authenticated
-            $user = auth()->user();
-            if ($country === 'nigeria' && !empty(env('PAYSTACK_SECRET_KEY'))) {
-                return response()->json([
-                    'success' => false,
-                    'message' => 'Could not verify this account number with the selected bank. Please check the 10-digit account number and bank.',
-                ], 422);
-            }
-            $accountName = $user ? strtoupper($user->name) : null;
-        } else {
-            $accountName = $resolved['account_name'];
+            return response()->json([
+                'success' => false,
+                'status' => 'provider_unavailable',
+                'message' => 'Bank account verification provider is unavailable or rejected the account.',
+            ], 422);
         }
 
-        // Auto-save to user profile if bank_name or save_account is provided and user is authenticated
         $user = auth()->user();
-        if ($user && $accountName && ($request->filled('bank_name') || $request->boolean('save_account', false))) {
-            $this->ensureUserBankColumns();
-            DB::table('users')->where('id', $user->id)->update([
-                'bank_name' => $request->input('bank_name', $user->bank_name),
-                'bank_code' => $request->bank_code,
-                'account_number' => $request->account_number,
-                'account_name' => $accountName,
-                'updated_at' => now(),
-            ]);
+        $accountName = (string) $resolved['account_name'];
+        $accountNumber = (string) $request->account_number;
+        $hash = hash('sha256', $accountNumber);
+        $destination = PayoutDestination::updateOrCreate(
+            ['user_id' => $user->id, 'account_number_hash' => $hash],
+            [
+                'bank_code' => (string) $request->bank_code,
+                'bank_name' => (string) ($resolved['bank_name'] ?? $request->bank_name ?? ''),
+                'account_number_last4' => substr($accountNumber, -4),
+                'account_name_verified' => $accountName,
+                'verification_status' => 'verified',
+                'provider' => 'paystack',
+                'provider_verification_reference' => 'NUBAN_' . strtoupper(hash('sha256', $accountNumber . '|' . $request->bank_code)),
+                'verified_at' => now(),
+                'is_authorized' => true,
+            ]
+        );
+        $recipientCode = $this->paystackService->createRecipient(
+            $accountName,
+            $accountNumber,
+            (string) $request->bank_code
+        );
+        if (!$recipientCode) {
+            return response()->json([
+                'success' => false,
+                'status' => 'provider_unavailable',
+                'message' => 'Provider verification succeeded but payout beneficiary creation failed.',
+            ], 422);
         }
+        $destination->forceFill([
+            'recipient_code' => $recipientCode,
+        ])->save();
 
         return response()->json([
             'success' => true,
             'data' => [
-                'account_number' => $request->account_number,
-                'bank_code' => $request->bank_code,
-                'account_name' => $accountName,
+                'payout_destination_id' => $destination->id,
+                'account_number_last4' => $destination->account_number_last4,
+                'bank_code' => $destination->bank_code,
+                'account_name' => $destination->account_name_verified,
+                'verified' => true,
             ],
         ]);
     }
@@ -180,38 +198,11 @@ class DriverPayoutController extends Controller
      */
     public function saveBankAccount(Request $request)
     {
-        $request->validate([
-            'bank_code' => 'required|string',
-            'bank_name' => 'required|string',
-            'account_number' => 'required|string|min:8|max:20',
-            'account_name' => 'required|string',
-        ]);
-
-        $user = auth()->user();
-        if (!$user) {
-            return response()->json(['success' => false, 'message' => 'Unauthenticated'], 401);
-        }
-
-        $this->ensureUserBankColumns();
-
-        DB::table('users')->where('id', $user->id)->update([
-            'bank_name' => $request->bank_name,
-            'bank_code' => $request->bank_code,
-            'account_number' => $request->account_number,
-            'account_name' => $request->account_name,
-            'updated_at' => now(),
-        ]);
-
         return response()->json([
-            'success' => true,
-            'message' => 'Bank account linked and saved successfully.',
-            'data' => [
-                'bank_name' => $request->bank_name,
-                'bank_code' => $request->bank_code,
-                'account_number' => $request->account_number,
-                'account_name' => $request->account_name,
-            ],
-        ]);
+            'success' => false,
+            'status' => 'verification_required',
+            'message' => 'A client-supplied bank account cannot be saved as verified. Resolve and verify the destination through the provider first.',
+        ], 422);
     }
 
     /**
@@ -221,10 +212,7 @@ class DriverPayoutController extends Controller
     {
         $request->validate([
             'amount' => 'required|numeric|min:1000',
-            'bank_code' => 'required|string',
-            'bank_name' => 'required|string',
-            'account_number' => 'required|string|min:8|max:20',
-            'account_name' => 'required|string',
+            'payout_destination_id' => 'required|integer',
             'save_account' => 'sometimes|boolean',
         ]);
 
@@ -232,19 +220,6 @@ class DriverPayoutController extends Controller
         $driver = Driver::where('user_id', $user->id)->first();
         if (!$driver) {
             return response()->json(['success' => false, 'message' => 'Driver record not found'], 404);
-        }
-
-        $this->ensureUserBankColumns();
-
-        // Always persist linked bank account when requested
-        if ($request->boolean('save_account', true)) {
-            DB::table('users')->where('id', $user->id)->update([
-                'bank_name' => $request->bank_name,
-                'bank_code' => $request->bank_code,
-                'account_number' => $request->account_number,
-                'account_name' => $request->account_name,
-                'updated_at' => now(),
-            ]);
         }
 
         $clean = trim(str_replace([',', '₦', 'NGN'], '', (string) $request->amount));
@@ -257,7 +232,18 @@ class DriverPayoutController extends Controller
         }
         $amountKobo = \App\Support\Money::toKobo($clean);
         $result = app(\App\Services\CommercialTransactionService::class)
-            ->executePayoutReservation($user, $amountKobo, (string) $idempotencyKey);
+            ->executePayoutReservation(
+                $user,
+                $amountKobo,
+                (string) $idempotencyKey,
+                (int) $request->payout_destination_id
+            );
+        if (($result['success'] ?? false) && isset($result['transaction_reference'])) {
+            $submission = app(\App\Services\CommercialTransactionService::class)
+                ->submitReservedPayout($result['transaction_reference']);
+            $result['payout_status'] = $submission['payout_status'] ?? $result['payout_status'];
+            $result['provider_transfer_id'] = $submission['provider_transfer_id'] ?? null;
+        }
         return response()->json($result, (int) ($result['status'] ?? 422));
     }
 
@@ -267,6 +253,11 @@ class DriverPayoutController extends Controller
         $payouts = DriverPayout::where('user_id', $user->id)
             ->orderBy('created_at', 'desc')
             ->get();
+        $payouts->transform(function (DriverPayout $payout) {
+            $payout->makeHidden(['account_number', 'recipient_code']);
+            $payout->setAttribute('account_number_last4', substr((string) $payout->account_number, -4));
+            return $payout;
+        });
 
         return response()->json([
             'success' => true,

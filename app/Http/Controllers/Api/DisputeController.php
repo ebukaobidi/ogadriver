@@ -364,14 +364,9 @@ class DisputeController extends Controller
      */
     protected function processRefund(Dispute $dispute, float $amount): void
     {
-        $hirerWallet = $dispute->job->hirer->user->wallet;
-        $driverWallet = $dispute->job->driver->user->wallet;
-
-        if ($hirerWallet && $driverWallet) {
-            // Process refund directly from driver wallet to hirer wallet
-            $driverWallet->debit($amount, 'debit', 'refund', "Refund for dispute #{$dispute->id}");
-            $hirerWallet->credit($amount, 'credit', 'refund', "Refund for dispute #{$dispute->id}");
-        }
+        throw new \RuntimeException(
+            'Approved refund business event policy is unresolved; no financial refund was executed.'
+        );
     }
 
     /**

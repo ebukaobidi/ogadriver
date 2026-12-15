@@ -401,7 +401,7 @@ def build_pdf():
     story.append(Paragraph("Replace placeholder Paystack keys in <code>.env</code> with your live production credentials:", body_style))
     
     paystack_code = """PAYSTACK_PUBLIC_KEY=pk_live_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
-PAYSTACK_SECRET_KEY=sk_live_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+PAYSTACK_SECRET_KEY=<PROVIDE_VIA_ENV>
 PAYSTACK_CALLBACK_URL=https://ogadriver.ng/api/payments/callback"""
     story.append(Paragraph(paystack_code.replace("\n", "<br/>"), code_style))
 

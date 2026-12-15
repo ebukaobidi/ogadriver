@@ -43,46 +43,20 @@ class BatchPayoutController extends Controller
         $payouts = DriverPayout::whereIn('id', $request->payout_ids)->where('status', 'pending')->get();
 
         foreach ($payouts as $payout) {
-            // 1. Create Recipient on Paystack
-            $recipientCode = $paystackService->createRecipient(
-                $payout->account_name,
-                $payout->account_number,
-                $payout->bank_code
-            );
+            $submission = app(\App\Services\CommercialTransactionService::class)
+                ->submitReservedPayout($payout->transfer_reference);
+            $payout->refresh();
+            $payout->forceFill([
+                'metadata' => array_merge($payout->metadata ?? [], [
+                    'batch_approved_by' => auth()->id(),
+                    'approved_at' => now()->toDateTimeString(),
+                ]),
+            ])->save();
 
-            if (!$recipientCode) {
-                $payout->update([
-                    'status' => 'failed',
-                    'failure_reason' => 'Failed to resolve bank account details on Paystack.'
-                ]);
-                $failedCount++;
-                continue;
-            }
-
-            // 2. Initiate Transfer
-            $transfer = $paystackService->initiateTransfer(
-                $payout->amount,
-                $recipientCode,
-                $payout->transfer_reference,
-                'OgaDriver Earnings Withdrawal'
-            );
-
-            if ($transfer['success']) {
-                $payout->update([
-                    'status' => 'processing', // Will be marked 'successful' via webhook later, or we can assume success for now
-                    'metadata' => array_merge($payout->metadata ?? [], [
-                        'batch_approved_by' => auth()->id(),
-                        'approved_at' => now()->toDateTimeString(),
-                        'transfer_code' => $transfer['transfer_code']
-                    ]),
-                ]);
+            if (($submission['payout_status'] ?? '') === 'submitted') {
                 $approvedCount++;
                 $totalAmount += $payout->amount;
             } else {
-                $payout->update([
-                    'status' => 'failed',
-                    'failure_reason' => $transfer['message']
-                ]);
                 $failedCount++;
             }
         }

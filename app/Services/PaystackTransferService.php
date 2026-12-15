@@ -138,7 +138,8 @@ class PaystackTransferService
             Log::error('Paystack Initiate Transfer Exception', ['error' => $e->getMessage()]);
             return [
                 'success' => false,
-                'message' => 'Connection to payment gateway failed'
+                'uncertain' => true,
+                'message' => 'Connection timeout or interrupted response; provider outcome is uncertain',
             ];
         }
     }
