@@ -264,7 +264,7 @@ class TicketF04APayoutLifecycleTest extends TestCase
         $service = app(CommercialTransactionService::class);
         $reservation = $service->executePayoutReservation($user, 400000, 'A16', $destination->id);
         $one = $service->reconcilePayout($reservation['transaction_reference'], 'settled', $reservation['transaction_reference'], 400000, 'NGN');
-        $two = $service->reconcilePayout($reservation['transaction_reference'], 'settled');
+        $two = $service->reconcilePayout($reservation['transaction_reference'], 'settled', $reservation['transaction_reference'], 400000, 'NGN');
         $this->assertSame('completed', $one['final_status']);
         $this->assertTrue($two['idempotent_replay']);
     }
@@ -276,7 +276,7 @@ class TicketF04APayoutLifecycleTest extends TestCase
         $service = app(CommercialTransactionService::class);
         $reservation = $service->executePayoutReservation($user, 400000, 'A17', $destination->id);
         $service->reconcilePayout($reservation['transaction_reference'], 'failed', $reservation['transaction_reference'], 400000, 'NGN');
-        $repeat = $service->reconcilePayout($reservation['transaction_reference'], 'failed');
+        $repeat = $service->reconcilePayout($reservation['transaction_reference'], 'failed', $reservation['transaction_reference'], 400000, 'NGN');
         $this->assertTrue($repeat['idempotent_replay']);
         $this->assertSame(500000, \App\Support\Money::toKobo($wallet->fresh()->available_balance));
     }
@@ -298,7 +298,7 @@ class TicketF04APayoutLifecycleTest extends TestCase
         $service = app(CommercialTransactionService::class);
         $reservation = $service->executePayoutReservation($user, 400000, 'A19', $destination->id);
         $service->reconcilePayout($reservation['transaction_reference'], 'settled', $reservation['transaction_reference'], 400000, 'NGN');
-        $contradictory = $service->reconcilePayout($reservation['transaction_reference'], 'failed');
+        $contradictory = $service->reconcilePayout($reservation['transaction_reference'], 'failed', $reservation['transaction_reference'], 400000, 'NGN');
         $this->assertSame('CONTRADICTORY_TERMINAL_OUTCOME', $contradictory['error_code']);
     }
 

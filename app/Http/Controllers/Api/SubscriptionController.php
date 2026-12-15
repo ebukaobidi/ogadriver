@@ -119,14 +119,7 @@ class SubscriptionController extends Controller
 
         $allPlans = $query->orderBy('id')->get();
 
-        $userCountry = $user->country ?? $user->driver?->country ?? $user->hirer?->country ?? '';
-        $currency = match(strtolower($userCountry)) {
-            'ghana', 'gh' => 'GHS',
-            'kenya', 'ke' => 'KES',
-            'south africa', 'za' => 'ZAR',
-            'united states', 'us' => 'USD',
-            default => 'NGN'
-        };
+        $currency = 'NGN';
 
         $formatter = function (SubscriptionPlan $plan) use ($currency) {
             $amount = $this->paymentService->parsePlanAmount($plan);
@@ -145,18 +138,35 @@ class SubscriptionController extends Controller
                 $slug = 'yearly';
             }
 
-            $savingsLabel = match($slug) {
-                'daily' => 'Standard Daily',
-                'weekly' => $plan->driver_category === 'without_car' ? 'Save 28% • ₦214/day' : 'Save 17% • ₦250/day',
-                'monthly' => $plan->driver_category === 'without_car' ? 'Save 44% • ₦166/day' : 'Save 33% • ₦200/day',
-                'quarterly' => $plan->driver_category === 'without_car' ? 'Save 55% • ₦133/day' : 'Save 50% • ₦150/day',
-                default => 'Best Value'
-            };
-
             $cleanPrice = trim(str_ireplace(['₦', 'NGN', ',', ' '], '', (string) $plan->price));
             $amountKobo = ($cleanPrice !== '' && preg_match('/^\d+(?:\.\d{1,2})?$/', $cleanPrice))
                 ? Money::toKobo($cleanPrice)
                 : 0;
+            $dailyKobo = $durationDays > 0
+                ? (int) ($amountKobo / $durationDays)
+                : $amountKobo;
+            $dailyPlan = SubscriptionPlan::where('target_role', 'operative')
+                ->where('driver_category', $plan->driver_category)
+                ->where('status', 'active')
+                ->whereRaw('LOWER(period) = ?', ['daily'])
+                ->first();
+            $dailyReferenceKobo = 0;
+            if ($dailyPlan) {
+                $cleanDaily = trim(str_ireplace(['₦', 'NGN', ',', ' '], '', (string) $dailyPlan->price));
+                $dailyReferenceKobo = preg_match('/^\d+(?:\.\d{1,2})?$/', $cleanDaily)
+                    ? Money::toKobo($cleanDaily)
+                    : 0;
+            }
+            $savingKobo = $durationDays > 0
+                ? max(0, ($dailyReferenceKobo * $durationDays) - $amountKobo)
+                : 0;
+            $savingsPercent = ($dailyReferenceKobo * $durationDays) > 0
+                ? (int) round(($savingKobo * 100) / ($dailyReferenceKobo * $durationDays))
+                : 0;
+            $savingsLabel = $savingKobo > 0
+                ? 'Save ' . $savingsPercent . '% • ₦' . number_format($savingKobo / 100, 2) . ' total'
+                : ($slug === 'daily' ? 'Standard Daily' : 'Standard Plan');
+
             $serviceCategory = $plan->target_role === 'employer'
                 ? 'employer'
                 : ($plan->driver_category === 'with_car' ? 'ride' : 'professional_hire');
@@ -171,6 +181,9 @@ class SubscriptionController extends Controller
                 'durationDays' => $durationDays,
                 'duration_days' => $durationDays,
                 'dailyEquivalent' => $dailyEquivalent,
+                'daily_equivalent_kobo' => $dailyKobo,
+                'savings_kobo' => $savingKobo,
+                'savings_percent' => $savingsPercent,
                 'savingsLabel' => $savingsLabel,
                 'currency' => $currency,
                 'period' => $plan->period,

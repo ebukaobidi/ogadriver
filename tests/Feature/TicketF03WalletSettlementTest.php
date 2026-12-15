@@ -3,6 +3,8 @@
 namespace Tests\Feature;
 
 use App\Models\Payment;
+use App\Models\PayoutDestination;
+use App\Models\Driver;
 use App\Models\Role;
 use App\Models\Transaction;
 use App\Models\User;
@@ -34,6 +36,7 @@ class TicketF03WalletSettlementTest extends TestCase
             'currency' => 'NGN',
             'status' => 'active',
         ]);
+        Driver::create(['user_id' => $user->id, 'status' => 'active', 'has_vehicle' => false]);
         return [$user->fresh(), $wallet->fresh()];
     }
 
@@ -49,6 +52,24 @@ class TicketF03WalletSettlementTest extends TestCase
             'currency' => 'NGN',
             'status' => 'success',
             'paid_at' => now(),
+        ]);
+    }
+
+    protected function makeVerifiedDestination(User $user): PayoutDestination
+    {
+        return PayoutDestination::create([
+            'user_id' => $user->id,
+            'bank_code' => '058',
+            'bank_name' => 'GTBank',
+            'account_number_last4' => '7890',
+            'account_number_hash' => hash('sha256', '1234567890|' . $user->id),
+            'account_name_verified' => $user->name,
+            'verification_status' => 'verified',
+            'provider' => 'paystack',
+            'provider_verification_reference' => 'NUBAN_F03_' . $user->id,
+            'recipient_code' => 'RCP_F03_' . $user->id,
+            'verified_at' => now(),
+            'is_authorized' => true,
         ]);
     }
 
@@ -144,7 +165,7 @@ class TicketF03WalletSettlementTest extends TestCase
     public function test_f03_11_insufficient_withdrawable_funds(): void
     {
         [$user] = $this->makeUser('F03 Insufficient', 1000, 1000);
-        $result = app(CommercialTransactionService::class)->executePayoutReservation($user, 400000, 'F03_PAYOUT_LOW');
+        $result = app(CommercialTransactionService::class)->executePayoutReservation($user, 400000, 'F03_PAYOUT_LOW', $this->makeVerifiedDestination($user)->id);
         $this->assertFalse($result['success']);
         $this->assertSame('INSUFFICIENT_FUNDS', $result['error_code']);
     }
@@ -153,7 +174,7 @@ class TicketF03WalletSettlementTest extends TestCase
     {
         [$user, $wallet] = $this->makeUser('F03 Restricted', 5000, 5000);
         $wallet->forceFill(['restricted_balance' => '4000.00'])->save();
-        $result = app(CommercialTransactionService::class)->executePayoutReservation($user, 200000, 'F03_PAYOUT_RESTRICTED');
+        $result = app(CommercialTransactionService::class)->executePayoutReservation($user, 200000, 'F03_PAYOUT_RESTRICTED', $this->makeVerifiedDestination($user)->id);
         $this->assertFalse($result['success']);
         $this->assertSame('INSUFFICIENT_WITHDRAWABLE_FUNDS', $result['error_code']);
     }
@@ -161,7 +182,7 @@ class TicketF03WalletSettlementTest extends TestCase
     public function test_f03_13_successful_payout_reservation(): void
     {
         [$user, $wallet] = $this->makeUser('F03 Payout', 5000, 5000);
-        $result = app(CommercialTransactionService::class)->executePayoutReservation($user, 400000, 'F03_PAYOUT_OK');
+        $result = app(CommercialTransactionService::class)->executePayoutReservation($user, 400000, 'F03_PAYOUT_OK', $this->makeVerifiedDestination($user)->id);
         $this->assertTrue($result['success']);
         $this->assertSame(100000, $result['wallet_balance_kobo']);
         $this->assertSame(400000, \App\Support\Money::toKobo($wallet->fresh()->reserved_balance));
@@ -171,8 +192,9 @@ class TicketF03WalletSettlementTest extends TestCase
     {
         [$user] = $this->makeUser('F03 Payout Replay', 5000, 5000);
         $service = app(CommercialTransactionService::class);
-        $one = $service->executePayoutReservation($user, 400000, 'F03_PAYOUT_DUP');
-        $two = $service->executePayoutReservation($user, 400000, 'F03_PAYOUT_DUP');
+        $destinationId = $this->makeVerifiedDestination($user)->id;
+        $one = $service->executePayoutReservation($user, 400000, 'F03_PAYOUT_DUP', $destinationId);
+        $two = $service->executePayoutReservation($user, 400000, 'F03_PAYOUT_DUP', $destinationId);
         $this->assertTrue($one['success']);
         $this->assertTrue($two['success']);
         $this->assertSame(1, Transaction::where('category', 'withdrawal')->count());
@@ -181,7 +203,7 @@ class TicketF03WalletSettlementTest extends TestCase
     public function test_f03_15_provider_timeout_uncertain_outcome(): void
     {
         [$user, $wallet] = $this->makeUser('F03 Timeout', 5000, 5000);
-        $payout = app(CommercialTransactionService::class)->executePayoutReservation($user, 400000, 'F03_TIMEOUT');
+        $payout = app(CommercialTransactionService::class)->executePayoutReservation($user, 400000, 'F03_TIMEOUT', $this->makeVerifiedDestination($user)->id);
         $this->assertSame('pending_reconciliation', $payout['payout_status']);
         $this->assertSame(100000, \App\Support\Money::toKobo($wallet->fresh()->available_balance));
     }
@@ -190,7 +212,7 @@ class TicketF03WalletSettlementTest extends TestCase
     {
         [$user] = $this->makeUser('F03 Settled', 5000, 5000);
         $service = app(CommercialTransactionService::class);
-        $payout = $service->executePayoutReservation($user, 400000, 'F03_SETTLED');
+        $payout = $service->executePayoutReservation($user, 400000, 'F03_SETTLED', $this->makeVerifiedDestination($user)->id);
         $settled = $service->reconcilePayout($payout['transaction_reference'], 'settled', $payout['transaction_reference'], 400000, 'NGN');
         $this->assertSame('completed', $settled['final_status']);
     }
@@ -199,7 +221,7 @@ class TicketF03WalletSettlementTest extends TestCase
     {
         [$user, $wallet] = $this->makeUser('F03 Failed', 5000, 5000);
         $service = app(CommercialTransactionService::class);
-        $payout = $service->executePayoutReservation($user, 400000, 'F03_FAILED');
+        $payout = $service->executePayoutReservation($user, 400000, 'F03_FAILED', $this->makeVerifiedDestination($user)->id);
         $failed = $service->reconcilePayout($payout['transaction_reference'], 'failed', $payout['transaction_reference'], 400000, 'NGN');
         $this->assertSame('failed', $failed['final_status']);
         $this->assertSame(500000, \App\Support\Money::toKobo($wallet->fresh()->available_balance));
@@ -209,9 +231,9 @@ class TicketF03WalletSettlementTest extends TestCase
     {
         [$user] = $this->makeUser('F03 Replay Settled', 5000, 5000);
         $service = app(CommercialTransactionService::class);
-        $payout = $service->executePayoutReservation($user, 400000, 'F03_SETTLE_REPLAY');
-        $service->reconcilePayout($payout['transaction_reference'], 'settled');
-        $repeat = $service->reconcilePayout($payout['transaction_reference'], 'settled');
+        $payout = $service->executePayoutReservation($user, 400000, 'F03_SETTLE_REPLAY', $this->makeVerifiedDestination($user)->id);
+        $service->reconcilePayout($payout['transaction_reference'], 'settled', $payout['transaction_reference'], 400000, 'NGN');
+        $repeat = $service->reconcilePayout($payout['transaction_reference'], 'settled', $payout['transaction_reference'], 400000, 'NGN');
         $this->assertTrue($repeat['idempotent_replay']);
     }
 
@@ -219,9 +241,9 @@ class TicketF03WalletSettlementTest extends TestCase
     {
         [$user, $wallet] = $this->makeUser('F03 Replay Failed', 5000, 5000);
         $service = app(CommercialTransactionService::class);
-        $payout = $service->executePayoutReservation($user, 400000, 'F03_FAIL_REPLAY');
-        $service->reconcilePayout($payout['transaction_reference'], 'failed');
-        $repeat = $service->reconcilePayout($payout['transaction_reference'], 'failed');
+        $payout = $service->executePayoutReservation($user, 400000, 'F03_FAIL_REPLAY', $this->makeVerifiedDestination($user)->id);
+        $service->reconcilePayout($payout['transaction_reference'], 'failed', $payout['transaction_reference'], 400000, 'NGN');
+        $repeat = $service->reconcilePayout($payout['transaction_reference'], 'failed', $payout['transaction_reference'], 400000, 'NGN');
         $this->assertTrue($repeat['idempotent_replay']);
         $this->assertSame(500000, \App\Support\Money::toKobo($wallet->fresh()->available_balance));
     }
@@ -243,7 +265,7 @@ class TicketF03WalletSettlementTest extends TestCase
     {
         [$user] = $this->makeUser('F03 Forged', 5000, 5000);
         $service = app(CommercialTransactionService::class);
-        $payout = $service->executePayoutReservation($user, 400000, 'F03_FORGED');
+        $payout = $service->executePayoutReservation($user, 400000, 'F03_FORGED', $this->makeVerifiedDestination($user)->id);
         $result = $service->reconcilePayout($payout['transaction_reference'], 'failed', 'FORGED_REF', 400000, 'NGN');
         $this->assertFalse($result['success']);
         $this->assertSame('PROVIDER_REFERENCE_MISMATCH', $result['error_code']);
@@ -309,7 +331,7 @@ class TicketF03WalletSettlementTest extends TestCase
     {
         [$user] = $this->makeUser('F03 Uncertain Refund', 5000, 5000);
         $service = app(CommercialTransactionService::class);
-        $payout = $service->executePayoutReservation($user, 400000, 'F03_UNCERTAIN_REFUND');
+        $payout = $service->executePayoutReservation($user, 400000, 'F03_UNCERTAIN_REFUND', $this->makeVerifiedDestination($user)->id);
         $result = $service->executeRefund($user, $payout['transaction_reference'], 100000, 'F03_UNCERTAIN_REFUND_KEY');
         $this->assertFalse($result['success']);
         $this->assertSame('REFUND_UNCERTAIN_OR_UNSETTLED_TRANSACTION', $result['error_code']);
@@ -333,7 +355,7 @@ class TicketF03WalletSettlementTest extends TestCase
     {
         [$user, $wallet] = $this->makeUser('F03 Frozen Payout', 5000, 5000);
         $wallet->forceFill(['is_frozen' => true])->save();
-        $result = app(CommercialTransactionService::class)->executePayoutReservation($user, 400000, 'F03_PAYOUT_ROLLBACK');
+        $result = app(CommercialTransactionService::class)->executePayoutReservation($user, 400000, 'F03_PAYOUT_ROLLBACK', $this->makeVerifiedDestination($user)->id);
         $this->assertFalse($result['success']);
         $this->assertSame(500000, \App\Support\Money::toKobo($wallet->fresh()->balance));
         $this->assertSame(0, Transaction::where('category', 'withdrawal')->count());

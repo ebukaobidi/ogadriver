@@ -11,6 +11,13 @@ Baseline: `6df7faa133930634f32a8343184dc66557e16162` on `feature/awesome‑thing
 
 ## F04 work still required
 
+### F04-C verified/current status
+- Subscription listing is NGN and savings are calculated from active plan kobo prices.
+- Read-only reconciliation command is implemented as `app:reconcile-financial-history`.
+- Refund authorization is persisted with original transaction relationships.
+- FIN-03 and provider submission claim now execute in the restricted MariaDB harness.
+- Remaining: independent MariaDB cross-service Ride/Hire acceptance concurrency.
+
 ### F04-B verified carryover
 - Verified payout destinations and provider submission claim: passed.
 - Trusted payout reconciliation evidence: passed.

@@ -11,6 +11,7 @@ use App\Models\Role;
 use App\Models\TransportJob;
 use App\Models\User;
 use App\Models\Wallet;
+use App\Models\PayoutDestination;
 use App\Services\CommercialTransactionService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
@@ -66,6 +67,13 @@ class Phase062A2CheckpointsTest extends TestCase
             'status' => 'active',
         ]);
 
+        PayoutDestination::create([
+            'user_id' => $user->id, 'bank_code' => '058', 'bank_name' => 'GTBank',
+            'account_number_last4' => '7890', 'account_number_hash' => hash('sha256', '1234567890|' . $user->id),
+            'account_name_verified' => $user->name, 'verification_status' => 'verified',
+            'provider' => 'paystack', 'provider_verification_reference' => 'NUBAN_TEST_' . $user->id,
+            'recipient_code' => 'RCP_TEST_' . $user->id, 'verified_at' => now(), 'is_authorized' => true,
+        ]);
         return [$user->fresh(), $driver->fresh(), $wallet->fresh()];
     }
 
@@ -156,13 +164,13 @@ class Phase062A2CheckpointsTest extends TestCase
         $this->assertSame(100000, $payout['wallet_balance_kobo']);
 
         // Confirmed failure -> reverses NGN 4,000 back to NGN 5,000
-        $fail1 = $svc->reconcilePayout($payout['transaction_reference'], 'failed');
+        $fail1 = $svc->reconcilePayout($payout['transaction_reference'], 'failed', $payout['transaction_reference'], 400000, 'NGN');
         $this->assertTrue($fail1['success']);
         $this->assertSame('failed', $fail1['final_status']);
         $this->assertSame(500000, $fail1['wallet_balance_kobo']);
 
         // Repeated failure notification -> idempotent replay, NO double credit!
-        $fail2 = $svc->reconcilePayout($payout['transaction_reference'], 'failed');
+        $fail2 = $svc->reconcilePayout($payout['transaction_reference'], 'failed', $payout['transaction_reference'], 400000, 'NGN');
         $this->assertTrue($fail2['idempotent_replay'] ?? false);
         $this->assertSame('5000.00', number_format((float) $wallet->fresh()->available_balance, 2, '.', ''));
     }

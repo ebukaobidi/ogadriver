@@ -21,6 +21,8 @@ class Transaction extends Model
         'reference',
         'status',
         'metadata',
+        'original_transaction_id',
+        'refund_authorization_id',
     ];
 
     protected function casts(): array

@@ -118,6 +118,20 @@ if (($argv[1] ?? '') === '--worker') {
         exit(0);
     }
 
+    if ($scenario === 'provider_submit') {
+        $mock = Mockery::mock(App\Services\PaystackTransferService::class);
+        $mock->shouldReceive('initiateTransfer')->once()->andReturn([
+            'success' => true,
+            'status' => 'pending',
+            'transfer_code' => 'TRF_FIN_PROVIDER_' . $workerId,
+            'message' => 'Mock provider accepted',
+        ]);
+        app()->instance(App\Services\PaystackTransferService::class, $mock);
+        $res = app(App\Services\CommercialTransactionService::class)->submitReservedPayout($quoteId);
+        echo "W{$workerId}:" . ($res['success'] ? 'APPROVED' : ($res['error_code'] ?? 'REJECTED')) . "\n";
+        exit(0);
+    }
+
     exit(1);
 }
 
@@ -400,6 +414,14 @@ try {
     );
     $fin1Reserved = App\Models\Transaction::where('wallet_id', $fin1Wallet->id)->where('category', 'withdrawal')->count();
     $fin1Avail = (string) $fin1Wallet->fresh()->available_balance;
+    $fin1Payout = App\Models\Transaction::where('wallet_id', $fin1Wallet->id)->where('category', 'withdrawal')->first();
+    [$providerA, $providerB] = $fin1Payout
+        ? runConcurrentPair(
+            "php \"{$script}\" --worker provider_submit 1 {$fin1User->id} 0 {$fin1Payout->reference} PROVIDER_A",
+            "php \"{$script}\" --worker provider_submit 2 {$fin1User->id} 0 {$fin1Payout->reference} PROVIDER_B",
+            $root, $childEnv
+        )
+        : ['NOT_APPLICABLE', 'NOT_APPLICABLE'];
 
     // FIN-02: concurrent duplicate valid wallet funding callback
     $fin2User = App\Models\User::create([
@@ -486,6 +508,49 @@ try {
     $fin11FailedRepeat = $txSvc->reconcilePayout($fin11FailPayout['transaction_reference'], 'failed', $fin11FailPayout['transaction_reference'], 400000, 'NGN');
     $fin11FailAvail = (string) $fin11FailWallet->fresh()->available_balance;
 
+    // FIN-03: concurrent duplicate professional job application
+    $fin3Role = App\Models\Role::firstOrCreate(['slug' => 'driver'], ['name' => 'Driver', 'description' => 'Driver']);
+    $fin3User = App\Models\User::create([
+        'name' => 'FIN3 Job Driver', 'email' => 'fin3@example.test', 'phone' => '+2348055580000',
+        'password' => bcrypt('password'), 'role_id' => $fin3Role->id, 'is_active' => true,
+    ]);
+    $fin3Driver = App\Models\Driver::create(['user_id' => $fin3User->id, 'status' => 'active', 'has_vehicle' => false]);
+    $fin3Driver->forceFill([
+        'biometric_verified' => true,
+        'operative_preferences' => json_encode(['service_category' => 'professional_hire']),
+    ])->save();
+    App\Models\DriverDocument::create([
+        'driver_id' => $fin3Driver->id, 'document_type' => 'drivers_license',
+        'file_path' => 'driver-documents/fin3-license.pdf', 'status' => 'approved',
+        'is_verified' => true, 'expiry_date' => now()->addYear(),
+    ]);
+    App\Models\Guarantor::create([
+        'driver_id' => $fin3Driver->id, 'full_name' => 'FIN3 Guarantor',
+        'phone_number' => '+2348099999000', 'email' => 'fin3-guarantor@example.test',
+        'employment_type' => 'corporate_employee', 'id_type' => 'nin',
+        'id_number' => '12345678901', 'is_verified' => true,
+    ]);
+    $fin3Wallet = App\Models\Wallet::create([
+        'user_id' => $fin3User->id, 'balance' => '5000.00', 'available_balance' => '5000.00',
+        'currency' => 'NGN', 'status' => 'active',
+    ]);
+    $fin3Hirer = App\Models\Hirer::create(['user_id' => $hirerUser->id]);
+    $fin3Job = App\Models\TransportJob::create([
+        'hirer_id' => $fin3Hirer->id, 'title' => 'FIN3 Job', 'description' => 'D',
+        'vehicle_type' => 'sedan', 'pickup_location' => 'VI', 'pickup_latitude' => 6.42,
+        'pickup_longitude' => 3.42, 'pickup_time' => now()->addDay(),
+        'dropoff_location' => 'Ikoyi', 'dropoff_latitude' => 6.45, 'dropoff_longitude' => 3.43,
+        'amount' => 180000, 'status' => 'published',
+    ]);
+    $fin3Quote = $txSvc->issueQuote($fin3User->fresh(), 'open_job_application', (string) $fin3Job->id);
+    [$fin3A, $fin3B] = runConcurrentPair(
+        "php \"{$script}\" --worker job_apply 1 {$fin3User->id} {$fin3Job->id} {$fin3Quote['quote_id']} FIN3_SAME",
+        "php \"{$script}\" --worker job_apply 2 {$fin3User->id} {$fin3Job->id} {$fin3Quote['quote_id']} FIN3_SAME",
+        $root, $childEnv
+    );
+    $fin3Applications = App\Models\JobApplication::where('job_id', $fin3Job->id)->where('driver_id', $fin3Driver->id)->count();
+    $fin3Debits = App\Models\Transaction::where('wallet_id', $fin3Wallet->id)->where('category', 'job_payment')->count();
+
     // FIN-12: same payout idempotency key with conflicting destination payload
     $fin12Role = App\Models\Role::firstOrCreate(['slug' => 'driver'], ['name' => 'Driver', 'description' => 'Driver']);
     $fin12User = App\Models\User::create([
@@ -527,10 +592,12 @@ try {
     echo "FIN07_DIFFERENT_KEYS={$fin07DiffA} | {$fin07DiffB} | DEBITS={$fin07DiffDebits} | ENTITLEMENTS={$fin07DiffEntitlements}\n";
     echo "FIN08={$fin08A} | {$fin08B} | DEBITS={$fin08Debits} | ENTITLEMENTS={$fin08Entitlements} | AVAIL={$fin08Avail}\n";
     echo "FIN01={$fin1A} | {$fin1B} | RESERVED_TXS={$fin1Reserved} | AVAIL={$fin1Avail}\n";
+    echo "PROVIDER_CLAIM={$providerA} | {$providerB}\n";
     echo "FIN02={$fin2A} | {$fin2B} | DEPOSITS={$fin2Deposits} | AVAIL={$fin2Avail}\n";
     echo "FIN09={$fin9A} | {$fin9B} | REFUNDS={$fin9Refunds}\n";
     echo "FIN11_SUCCESS={$fin11Success['final_status']} | REPLAY={$fin11SuccessRepeat['final_status']} | FAIL={$fin11Failed['final_status']} | FAIL_REPLAY={$fin11FailedRepeat['final_status']} | FAIL_AVAIL={$fin11FailAvail}\n";
     echo "FIN12={$fin12A} | {$fin12B}\n";
+    echo "FIN03={$fin3A} | {$fin3B} | APPLICATIONS={$fin3Applications} | DEBITS={$fin3Debits}\n";
 
     $pass = (
         $balFin04 === '50.00'
@@ -559,6 +626,9 @@ try {
         && (float) $fin11FailAvail === 5000.00
         && (str_contains($fin12A, 'APPROVED') || str_contains($fin12B, 'APPROVED'))
         && (str_contains($fin12A, 'IDEMPOTENCY_CONFLICT') || str_contains($fin12B, 'IDEMPOTENCY_CONFLICT'))
+        && $fin3Applications === 1
+        && $fin3Debits <= 1
+        && (str_contains($providerA, 'APPROVED') || str_contains($providerB, 'APPROVED'))
     );
     echo 'RESTRICTED_CONCURRENCY_STATUS=' . ($pass ? 'PASS' : 'FAIL') . "\n";
     exit($pass ? 0 : 1);

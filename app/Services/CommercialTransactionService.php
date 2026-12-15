@@ -634,7 +634,12 @@ class CommercialTransactionService
             if ($existing->request_fingerprint !== $fingerprint || (int) $existing->user_id !== (int) $user->id) {
                 return ['success' => false, 'status' => 409, 'error_code' => 'IDEMPOTENCY_CONFLICT'];
             }
-            return json_decode((string) $existing->response_payload, true) ?: ['success' => true, 'status' => 200];
+            $decoded = json_decode((string) $existing->response_payload, true);
+            if (!is_array($decoded) || !array_key_exists('success', $decoded)) {
+                return ['success' => false, 'status' => 500, 'error_code' => 'IDEMPOTENCY_CORRUPT_STATE', 'message' => 'Stored idempotency state is malformed; manual reconciliation required.'];
+            }
+            $decoded['idempotent_replay'] = true;
+            return $decoded;
         }
 
         try {
@@ -925,20 +930,6 @@ class CommercialTransactionService
                 'message' => 'A documented approved refundable business event is required.',
             ];
         }
-        $reused = Transaction::where('category', 'refund')
-            ->get()
-            ->contains(function (Transaction $refund) use ($eventReference) {
-                $metadata = is_array($refund->metadata) ? $refund->metadata : [];
-                return (string) ($metadata['event_reference'] ?? '') === $eventReference;
-            });
-        if ($reused) {
-            return [
-                'success' => false,
-                'status' => 409,
-                'error_code' => 'REFUND_EVENT_ALREADY_USED',
-                'message' => 'This approved refund event has already been consumed.',
-            ];
-        }
         $original = Transaction::where('reference', $originalReference)->first();
         if (!$original) {
             return ['success' => false, 'status' => 404, 'error_code' => 'ORIGINAL_TRANSACTION_NOT_FOUND'];
@@ -951,7 +942,55 @@ class CommercialTransactionService
         if (!$actor->isAdmin() && (int) $actor->id !== (int) $owner->id) {
             return ['success' => false, 'status' => 403, 'error_code' => 'REFUND_ACTOR_NOT_AUTHORIZED'];
         }
-        return $this->executeRefund($owner, $originalReference, $amountKobo, $idempotencyKey, $refundEvent);
+        $maxKobo = Money::toKobo($original->amount);
+        $authorization = DB::transaction(function () use ($original, $owner, $actor, $eventType, $eventReference, $policy, $maxKobo) {
+            $existing = DB::table('refund_authorizations')
+                ->where('original_transaction_id', $original->id)
+                ->where('event_reference', $eventReference)
+                ->lockForUpdate()
+                ->first();
+            if ($existing) {
+                if ($existing->status !== 'approved' || $existing->revoked_at !== null) {
+                    return null;
+                }
+                return (object) $existing;
+            }
+            $id = DB::table('refund_authorizations')->insertGetId([
+                'original_transaction_id' => $original->id,
+                'actor_id' => $actor->id,
+                'beneficiary_wallet_id' => $owner->wallet ? $owner->wallet->id : $original->wallet_id,
+                'event_type' => $eventType,
+                'event_reference' => $eventReference,
+                'policy' => $policy,
+                'approved_amount_kobo' => $maxKobo,
+                'refunded_amount_kobo' => 0,
+                'status' => 'approved',
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
+            return (object) DB::table('refund_authorizations')->where('id', $id)->first();
+        });
+        if (!$authorization) {
+            return ['success' => false, 'status' => 409, 'error_code' => 'REFUND_EVENT_ALREADY_USED'];
+        }
+        if ((int) $authorization->refunded_amount_kobo + $amountKobo > (int) $authorization->approved_amount_kobo) {
+            return ['success' => false, 'status' => 422, 'error_code' => 'CUMULATIVE_REFUND_EXCEEDS_ORIGINAL'];
+        }
+        $refundEvent['authorization_id'] = $authorization->id;
+        $result = $this->executeRefund($owner, $originalReference, $amountKobo, $idempotencyKey, $refundEvent);
+        if (($result['success'] ?? false) && !($result['idempotent_replay'] ?? false)) {
+            DB::transaction(function () use ($authorization, $amountKobo) {
+                $row = DB::table('refund_authorizations')->where('id', $authorization->id)->lockForUpdate()->first();
+                $newAmount = (int) $row->refunded_amount_kobo + $amountKobo;
+                $status = $newAmount >= (int) $row->approved_amount_kobo ? 'exhausted' : 'approved';
+                DB::table('refund_authorizations')->where('id', $authorization->id)->update([
+                    'refunded_amount_kobo' => $newAmount,
+                    'status' => $status,
+                    'updated_at' => now(),
+                ]);
+            });
+        }
+        return $result;
     }
 
     public function executeRefund(
@@ -977,7 +1016,12 @@ class CommercialTransactionService
             if ($existing->request_fingerprint !== $fingerprint) {
                 return ['success' => false, 'status' => 409, 'error_code' => 'IDEMPOTENCY_CONFLICT'];
             }
-            return json_decode((string) $existing->response_payload, true) ?: ['success' => true, 'status' => 200];
+            $decoded = json_decode((string) $existing->response_payload, true);
+            if (!is_array($decoded) || !array_key_exists('success', $decoded)) {
+                return ['success' => false, 'status' => 500, 'error_code' => 'IDEMPOTENCY_CORRUPT_STATE', 'message' => 'Stored refund idempotency state is malformed; manual reconciliation required.'];
+            }
+            $decoded['idempotent_replay'] = true;
+            return $decoded;
         }
 
         return DB::transaction(function () use ($user, $originalReference, $amountKobo, $idempotencyKey, $fingerprint, $refundEvent) {
@@ -998,7 +1042,11 @@ class CommercialTransactionService
             $maxKobo = Money::toKobo($orig->amount);
             $priorRefunds = Transaction::where('wallet_id', $wallet->id)
                 ->where('category', 'refund')
-                ->where('description', 'like', "%{$originalReference}%")
+                ->where(function ($query) use ($orig, $originalReference) {
+                    $query->where('original_transaction_id', $orig->id)
+                        ->orWhere('metadata', 'like', '%"' . $originalReference . '"%')
+                        ->orWhere('description', 'like', "%{$originalReference}%");
+                })
                 ->get();
             $alreadyRefundedKobo = 0;
             foreach ($priorRefunds as $pr) {
@@ -1021,6 +1069,8 @@ class CommercialTransactionService
             Transaction::create([
                 'wallet_id' => $wallet->id,
                 'user_id' => $user->id,
+                'original_transaction_id' => $orig->id,
+                'refund_authorization_id' => $refundEvent['authorization_id'] ?? null,
                 'amount' => Money::koboToDecimalString($amountKobo),
                 'balance_before' => Money::koboToDecimalString($availBeforeKobo),
                 'balance_after' => Money::koboToDecimalString($newAvailKobo),
@@ -1341,19 +1391,6 @@ class CommercialTransactionService
             if (!in_array($tx->category, ['withdrawal', 'payout'], true) || $tx->type !== 'debit') {
                 return ['success' => false, 'status' => 422, 'error_code' => 'NOT_A_PAYOUT_TRANSACTION'];
             }
-            if ($tx->status !== 'pending') {
-                $sameOutcome = ($tx->status === 'completed' && $providerOutcome === 'settled')
-                    || ($tx->status === 'failed' && $providerOutcome === 'failed');
-                if (!$sameOutcome) {
-                    return [
-                        'success' => false,
-                        'status' => 409,
-                        'error_code' => 'CONTRADICTORY_TERMINAL_OUTCOME',
-                        'final_status' => $tx->status,
-                    ];
-                }
-                return ['success' => true, 'status' => 200, 'idempotent_replay' => true, 'final_status' => $tx->status];
-            }
             if ($expectedProviderReference === null
                 || $expectedAmountKobo === null
                 || $expectedCurrency === null) {
@@ -1384,9 +1421,27 @@ class CommercialTransactionService
             if (!$walletOwner || (int) $payout->user_id !== (int) $walletOwner->user_id) {
                 return ['success' => false, 'status' => 403, 'error_code' => 'PAYOUT_ACCOUNT_MISMATCH'];
             }
+            if ($payout->provider_transfer_id
+                && $expectedProviderTransferId === null) {
+                return ['success' => false, 'status' => 422, 'error_code' => 'PROVIDER_TRANSFER_ID_REQUIRED'];
+            }
             if ($expectedProviderTransferId !== null
                 && !hash_equals((string) $payout->provider_transfer_id, $expectedProviderTransferId)) {
                 return ['success' => false, 'status' => 403, 'error_code' => 'PROVIDER_TRANSFER_ID_MISMATCH'];
+            }
+
+            if ($tx->status !== 'pending') {
+                $sameOutcome = ($tx->status === 'completed' && $providerOutcome === 'settled')
+                    || ($tx->status === 'failed' && $providerOutcome === 'failed');
+                if (!$sameOutcome) {
+                    return [
+                        'success' => false,
+                        'status' => 409,
+                        'error_code' => 'CONTRADICTORY_TERMINAL_OUTCOME',
+                        'final_status' => $tx->status,
+                    ];
+                }
+                return ['success' => true, 'status' => 200, 'idempotent_replay' => true, 'final_status' => $tx->status];
             }
 
             if ($providerOutcome === 'settled') {
