@@ -13,7 +13,7 @@ const RegionalCommandCenter = () => {
     const apiBase = import.meta.env.VITE_API_URL || 'https://ogadriver.ng/api';
 
     try {
-      const res = await axios.get(`${apiBase}/v1/admin/dashboard/regional?state_id=${stateId}`, {
+      const res = await axios.get(`${apiBase}/admin/dashboard/regional?state_id=${stateId}`, {
         headers: { Authorization: `Bearer ${token}` }
       });
       if (res.data?.success) {
@@ -105,7 +105,7 @@ const RegionalCommandCenter = () => {
 
         <div className="bg-slate-900/80 border border-slate-800 rounded-2xl p-5">
           <div className="flex justify-between items-center mb-2">
-            <span className="text-xs font-mono text-slate-400 uppercase">Chauffeur Pool (Hire)</span>
+            <span className="text-xs font-mono text-slate-400 uppercase">Personal Drivers (Hire)</span>
             <ShieldCheck className="w-5 h-5 text-emerald-400" />
           </div>
           <p className="text-2xl font-black text-white">{metrics?.chauffeurs_for_hire || 0}</p>
@@ -162,7 +162,7 @@ const RegionalCommandCenter = () => {
               {/* Hire Progress Bar */}
               <div>
                 <div className="flex justify-between text-[11px] text-slate-400 mb-1">
-                  <span>Hire Drivers (Chauffeurs):</span>
+                  <span>Hire Drivers (Without Car):</span>
                   <span className="font-bold text-white">{c.hire_driver_count} / 10</span>
                 </div>
                 <div className="w-full h-2 bg-slate-900 rounded-full overflow-hidden border border-slate-800">

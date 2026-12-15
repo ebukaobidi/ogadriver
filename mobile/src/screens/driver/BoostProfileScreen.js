@@ -10,7 +10,7 @@ export default function BoostProfileScreen({ navigation }) {
   const { isDark } = useTheme();
   const [selectedPlan, setSelectedPlan] = useState('weekly');
   const [loading, setLoading] = useState(false);
-  const [userWallet, setUserWallet] = useState(15400);
+  const [userWallet, setUserWallet] = useState(0);
   const [activeBoost, setActiveBoost] = useState(null); // { title: '7-Day Priority Radar', multiplier: '5X', daysLeft: 5 }
 
   const themeStyles = {
@@ -80,8 +80,8 @@ export default function BoostProfileScreen({ navigation }) {
       dailyEquivalent: 500,
       discountLabel: 'Save 28% • ₦500/day',
       popular: true,
-      description: 'Best for weekly full-time active operatives wanting consistent high-paying private clients.',
-      perks: ['7 full days search priority', 'Executive Private Chauffeur matching', 'Top 3 rank in dispatch queue', 'Silver Priority badge']
+      description: 'Best for weekly full-time active drivers wanting consistent high-paying private clients.',
+      perks: ['7 full days search priority', 'Executive Personal Driver matching', 'Top 3 rank in dispatch queue', 'Silver Priority badge']
     },
     {
       id: 'monthly',
@@ -98,7 +98,7 @@ export default function BoostProfileScreen({ navigation }) {
       id: 'quarterly',
       title: '90-Day Master Fleet Plan',
       durationDays: 90,
-      multiplier: '12X Master Operative',
+      multiplier: '12X Master Driver',
       price: 22500,
       dailyEquivalent: 250,
       discountLabel: 'Save 64% • ₦250/day',
@@ -185,7 +185,7 @@ export default function BoostProfileScreen({ navigation }) {
                 <Ionicons name="flash" size={20} color={themeStyles.brandGreen} />
               </View>
               <View>
-                <Text style={{ color: themeStyles.brandGreen }} className="font-normal text-xs uppercase tracking-wider">
+                <Text style={{ color: themeStyles.brandGreen , letterSpacing: 0.6 }} className="font-normal text-xs uppercase">
                   Boost Active • {activeBoost.multiplier}
                 </Text>
                 <Text style={{ color: themeStyles.primaryText }} className="font-normal text-sm">
@@ -214,7 +214,7 @@ export default function BoostProfileScreen({ navigation }) {
             <View className="flex-1 mr-3">
               <View className="bg-emerald-500/10 px-3 py-1 rounded-full border border-emerald-500/30 self-start mb-2 flex-row items-center">
                 <Ionicons name="flash" size={12} color={themeStyles.brandGreen} style={{ marginRight: 4 }} />
-                <Text style={{ color: themeStyles.brandGreen }} className="font-normal text-[10px] uppercase tracking-wider">
+                <Text style={{ color: themeStyles.brandGreen , letterSpacing: 0.5 }} className="font-normal text-[10px] uppercase">
                   Algorithm Spotlight
                 </Text>
               </View>
@@ -235,7 +235,7 @@ export default function BoostProfileScreen({ navigation }) {
         </View>
 
         {/* Boost Plans List */}
-        <Text style={{ color: themeStyles.primaryText }} className="font-normal text-base uppercase tracking-wider mb-3">
+        <Text style={{ color: themeStyles.primaryText , letterSpacing: 0.8 }} className="font-normal text-base uppercase mb-3">
           Select Boost Package
         </Text>
 
@@ -259,7 +259,7 @@ export default function BoostProfileScreen({ navigation }) {
                   style={{ backgroundColor: themeStyles.brandGreen }}
                   className="absolute -top-3 right-6 px-3 py-1 rounded-full shadow-sm"
                 >
-                  <Text className="text-slate-950 font-normal text-[9px] uppercase tracking-wider">
+                  <Text style={{ letterSpacing: 0.45 }} className="text-slate-950 font-normal text-[9px] uppercase">
                     Most Popular
                   </Text>
                 </View>
@@ -268,7 +268,7 @@ export default function BoostProfileScreen({ navigation }) {
                 <View 
                   className="absolute -top-3 right-6 px-3 py-1 rounded-full bg-amber-500 shadow-sm"
                 >
-                  <Text className="text-slate-950 font-normal text-[9px] uppercase tracking-wider">
+                  <Text style={{ letterSpacing: 0.45 }} className="text-slate-950 font-normal text-[9px] uppercase">
                     Best Value (64% Off)
                   </Text>
                 </View>
@@ -345,8 +345,8 @@ export default function BoostProfileScreen({ navigation }) {
                   <Text 
                     style={{ 
                       color: isSelected ? '#090d16' : themeStyles.primaryText 
-                    }} 
-                    className="font-normal text-xs uppercase tracking-wider"
+                    , letterSpacing: 0.6 }} 
+                    className="font-normal text-xs uppercase"
                   >
                     Activate Boost • ₦{pack.price.toLocaleString()} ({pack.durationDays}d)
                   </Text>

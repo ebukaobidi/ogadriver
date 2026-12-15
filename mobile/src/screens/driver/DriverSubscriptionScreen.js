@@ -1,30 +1,27 @@
 import React, { useState, useEffect } from 'react';
-import { View, Text, TouchableOpacity, ScrollView, Alert, ActivityIndicator } from 'react-native';
+import { View, Text, TouchableOpacity, ScrollView, Alert, ActivityIndicator, Modal, Platform, Linking } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
+import { WebView } from 'react-native-webview';
 import { useTheme } from '../../context/ThemeContext';
 import HeaderBar from '../../components/HeaderBar';
-import { authService, api } from '../../api/api';
+import { authService, walletService, api } from '../../api/api';
 
 export default function DriverSubscriptionScreen({ navigation }) {
   const { isDark } = useTheme();
   const [selectedPlan, setSelectedPlan] = useState('weekly');
   const [loading, setLoading] = useState(false);
-  const [userWallet, setUserWallet] = useState(15400);
+  const [userWallet, setUserWallet] = useState(0);
   const [hasVehicle, setHasVehicle] = useState(false);
   const [planMode, setPlanMode] = useState('without_car'); // 'with_car' | 'without_car'
-  const [activeSubscription, setActiveSubscription] = useState({
-    status: 'active',
-    planName: '7-Day Operative Pass',
-    planId: 'weekly',
-    daysRemaining: 4,
-    expiresAt: '17 Oct 2026',
-    features: [
-      '0% Platform Commission',
-      'Oga Walkie-Talkie Push-to-Talk (PTT)',
-      'Instant Fuel Loan Eligibility'
-    ]
-  });
+  const [customPlansWithCar, setCustomPlansWithCar] = useState(null);
+  const [customPlansWithoutCar, setCustomPlansWithoutCar] = useState(null);
+  const [activeSubscription, setActiveSubscription] = useState(null);
+
+  // Paystack WebView state for direct checkout
+  const [paystackUrl, setPaystackUrl] = useState(null);
+  const [paystackRef, setPaystackRef] = useState(null);
+  const [showPaystackModal, setShowPaystackModal] = useState(false);
 
   const themeStyles = {
     screenBg: isDark ? '#090d16' : '#ffffff',
@@ -46,8 +43,9 @@ export default function DriverSubscriptionScreen({ navigation }) {
 
   const loadSubscriptionData = async () => {
     try {
-      const [res, userRes] = await Promise.all([
+      const [res, plansRes, userRes] = await Promise.all([
         api.get('/subscriptions/status').catch(() => null),
+        api.get('/subscriptions/plans').catch(() => null),
         authService.getUser().catch(() => null)
       ]);
 
@@ -56,17 +54,53 @@ export default function DriverSubscriptionScreen({ navigation }) {
         setHasVehicle(isCarAttached);
         setPlanMode(isCarAttached ? 'with_car' : 'without_car');
       }
+
+      if (plansRes?.data?.success) {
+        if (plansRes.data.plans_with_car && plansRes.data.plans_with_car.length > 0) {
+          setCustomPlansWithCar(plansRes.data.plans_with_car.map(p => ({
+            id: p.slug || p.id,
+            server_id: p.id,
+            name: p.name,
+            durationDays: p.durationDays || 30,
+            price: p.amount || 0,
+            dailyEquivalent: p.dailyEquivalent || 0,
+            savingsLabel: p.savingsLabel || '',
+            popular: Boolean(p.popular || p.isPopular),
+            bestValue: Boolean(p.bestValue),
+            features: (p.features || []).slice(0, 3),
+            description: p.limits || `${p.durationDays || 30}-day active dispatch pass`
+          })));
+        }
+        if (plansRes.data.plans_without_car && plansRes.data.plans_without_car.length > 0) {
+          setCustomPlansWithoutCar(plansRes.data.plans_without_car.map(p => ({
+            id: p.slug || p.id,
+            server_id: p.id,
+            name: p.name,
+            durationDays: p.durationDays || 30,
+            price: p.amount || 0,
+            dailyEquivalent: p.dailyEquivalent || 0,
+            savingsLabel: p.savingsLabel || '',
+            popular: Boolean(p.popular || p.isPopular),
+            bestValue: Boolean(p.bestValue),
+            features: (p.features || []).slice(0, 3),
+            description: p.limits || `${p.durationDays || 30}-day active driver hire pass`
+          })));
+        }
+      }
+
       if (res?.data?.success) {
         if (res.data.wallet_balance !== undefined) {
-          setUserWallet(res.data.wallet_balance);
+          setUserWallet(Number(res.data.wallet_balance) || 0);
         }
-        if (res.data.status === 'active') {
+        if (res.data.status === 'active' && res.data.expires_at) {
           setActiveSubscription({
             status: 'active',
-            planName: res.data.subscription?.plan?.name || 'Active Driver Access',
-            daysRemaining: Math.max(1, Math.ceil((new Date(res.data.expires_at) - new Date()) / (1000 * 60 * 60 * 24))),
+            planName: res.data.active_plan || res.data.subscription?.type || 'Active Partner Pass',
+            daysRemaining: res.data.days_remaining || Math.max(1, Math.ceil((new Date(res.data.expires_at) - new Date()) / (1000 * 60 * 60 * 24))),
             expiresAt: new Date(res.data.expires_at).toLocaleDateString('en-GB')
           });
+        } else {
+          setActiveSubscription(null);
         }
       }
     } catch (e) {
@@ -74,78 +108,63 @@ export default function DriverSubscriptionScreen({ navigation }) {
     }
   };
 
-  // Subscription Pricing Breakdown:
-  // Base daily subscription is ₦300/day
-  // Longer access tiers receive volume discounts:
-  // 1-Day: ₦300 (₦300/day)
-  // 7-Day: ₦1,750 (₦250/day - save 17%)
-  // 30-Day: ₦6,000 (₦200/day - save 33%)
-  // 90-Day: ₦13,500 (₦150/day - save 50%)
-  // Distinct Plan Sets: Drivers with Car vs Drivers without Car
   const PLANS_WITH_CAR = [
     {
       id: 'daily',
-      name: '1-Day Shift Pass',
+      name: '1-Day Pass',
       durationDays: 1,
       price: 300,
       dailyEquivalent: 300,
-      savingsLabel: 'Standard Daily',
-      description: 'Ideal for fleet drivers working single day dispatches and weekend peak trips.',
+      savingsLabel: 'Daily Access',
+      description: '24-hour ride & hire dispatch access.',
       features: [
-        'Full 24hr live on-demand street ride dispatch',
-        'Receive instant street rides & day hire requests',
-        '0% commission on your trip earnings',
-        'Standard FRSC road clearance'
+        '24hr live ride & hire requests',
+        '0% commission — keep 100% fare',
+        'City & state priority matching'
       ]
     },
     {
       id: 'weekly',
-      name: '7-Day Fleet Operative Pass',
+      name: '7-Day Partner Pass',
       durationDays: 7,
       price: 1750,
       dailyEquivalent: 250,
       savingsLabel: 'Save 17% • ₦250/day',
       popular: true,
-      description: 'Most popular for full-time ride hailing & private hire car owners.',
+      description: '7 days continuous ride & hire access.',
       features: [
-        '7 consecutive days unmetered ride dispatch access',
-        'Airport queue & high-surge radar priority',
-        '0% commission on all rides & day hires',
-        'Oga Walkie-Talkie (PTT) voice channel access',
-        'Instant Fuel Loan qualification eligibility'
+        '7 days unlimited dispatch access',
+        '0% commission on all trips',
+        'Priority city & airport radar'
       ]
     },
     {
       id: 'monthly',
-      name: '30-Day Executive Fleet Pass',
+      name: '30-Day Pro Pass',
       durationDays: 30,
       price: 6000,
       dailyEquivalent: 200,
       savingsLabel: 'Save 33% • ₦200/day',
-      description: 'Keep your car permanently on dispatch without daily top-up interruptions.',
+      description: 'Full month active dispatch without daily renewals.',
       features: [
-        '30 days seamless dispatch without daily renewals',
-        'VIP surge pricing access (+15% surge bonus)',
-        'Top algorithm ranking in client dispatch radar',
-        '0% platform commission guaranteed',
-        'Priority 24/7 road assistance & towing support'
+        '30 days uninterrupted access',
+        'Top ranking in client searches',
+        '0% commission guaranteed'
       ]
     },
     {
       id: 'quarterly',
-      name: '90-Day Fleet Master Pass',
+      name: '90-Day Master Pass',
       durationDays: 90,
       price: 13500,
       dailyEquivalent: 150,
       savingsLabel: 'Save 50% • ₦150/day',
       bestValue: true,
-      description: 'Massive 50% discount (only ₦150/day). For dedicated commercial fleet drivers.',
+      description: 'Best value for full-time partner drivers.',
       features: [
-        '90 days continuous unmetered ride & hire dispatch',
-        'Free quarterly vehicle inspection voucher',
-        'Diamond Fleet verification badge',
-        'Priority Fuel credit line up to ₦100,000',
-        '24/7 dedicated fleet manager'
+        '90 days unlimited ride & hire access',
+        'Verified Master Partner badge',
+        '0% commission on all earnings'
       ]
     }
   ];
@@ -153,215 +172,288 @@ export default function DriverSubscriptionScreen({ navigation }) {
   const PLANS_WITHOUT_CAR = [
     {
       id: 'daily',
-      name: '1-Day Job Hunter Pass',
+      name: '1-Day Hire Pass',
       durationDays: 1,
       price: 300,
       dailyEquivalent: 300,
-      savingsLabel: 'Standard Daily',
-      description: 'Apply to unlimited corporate chauffeur vacancies and private family openings today.',
+      savingsLabel: 'Daily Access',
+      description: '24-hour access to driver hire requests.',
       features: [
-        'Full 24hr access to Corporate & Private Job Board',
-        'Direct phone contacts of verified Hirers looking for drivers',
-        '0% commission on your agreed monthly salary',
-        'FRSC background verification badge'
+        '24hr access to city & state job offers',
+        'Direct client & employer requests',
+        '0% commission on your salary'
       ]
     },
     {
       id: 'weekly',
-      name: '7-Day Career Chauffeur Pass',
+      name: '7-Day Driver Pass',
       durationDays: 7,
       price: 1500,
       dailyEquivalent: 214,
       savingsLabel: 'Save 28% • ₦214/day',
       popular: true,
-      description: 'Top choice for active job-seeking chauffeurs seeking monthly employment.',
+      description: '7 days priority matching with car owners.',
       features: [
-        'Priority matching with VIP families & executives',
-        'Instant SMS & push alerts for high-salary vacancies',
-        '0% commission on all salary contracts',
-        'Guarantor verification assistance & guidance',
-        'Driver Simulator game certification badge'
+        'Priority matching in your city & state',
+        'Instant alerts for new hire requests',
+        '0% commission on contracts'
       ]
     },
     {
       id: 'monthly',
-      name: '30-Day Executive Chauffeur Pass',
+      name: '30-Day Career Pass',
       durationDays: 30,
       price: 5000,
       dailyEquivalent: 166,
       savingsLabel: 'Save 44% • ₦166/day',
-      description: 'Recommended for elite chauffeurs seeking embassy or corporate placements.',
+      description: '30 days top visibility for personal & corporate hires.',
       features: [
-        'Guaranteed interview recommendations to top hirers (₦150k - ₦300k/mo)',
-        'Top-rank permanent listing in Hirer Directory',
-        '0% commission on monthly salary contracts',
-        'Diamond Chauffeur verification status',
-        'Priority 24/7 career dispute mediation'
+        'Top listing in client driver directory',
+        'Direct corporate & family hire offers',
+        '0% commission on monthly pay'
       ]
     },
     {
       id: 'quarterly',
-      name: '90-Day VIP Master Chauffeur',
+      name: '90-Day Master Pass',
       durationDays: 90,
       price: 12000,
       dailyEquivalent: 133,
       savingsLabel: 'Save 55% • ₦133/day',
       bestValue: true,
-      description: 'Maximum career coverage (only ₦133/day). Complete job security.',
+      description: 'Lowest daily rate for professional drivers.',
       features: [
-        'Direct corporate interview placement guarantee',
-        'Salary payment escrow protection guarantee',
-        'Guarantor form direct submission to employers',
-        'Zero commission on all multi-month contracts',
-        'Lifetime career accreditation record'
+        '90 days priority placement access',
+        'Verified Master Driver badge',
+        '0% commission on all contracts'
       ]
     }
   ];
 
-  const SUBSCRIPTION_PLANS = planMode === 'with_car' ? PLANS_WITH_CAR : PLANS_WITHOUT_CAR;
+  const SUBSCRIPTION_PLANS = planMode === 'with_car'
+    ? (customPlansWithCar || PLANS_WITH_CAR)
+    : (customPlansWithoutCar || PLANS_WITHOUT_CAR);
 
-  const handleSubscribe = async (plan) => {
+  const executeSubscription = async (plan, paymentMethod) => {
+    setLoading(true);
+    try {
+      const res = await api.post('/subscription/subscribe', {
+        plan_id: plan.server_id || plan.id,
+        payment_method: paymentMethod
+      });
+
+      setLoading(false);
+
+      if (res?.data?.payment_required && res?.data?.authorization_url) {
+        setPaystackUrl(res.data.authorization_url);
+        setPaystackRef(res.data.reference);
+        if (Platform.OS === 'web') {
+          Linking.openURL(res.data.authorization_url);
+        } else {
+          setShowPaystackModal(true);
+        }
+        return;
+      }
+
+      const remainingBal = res?.data?.wallet?.available_balance ?? Math.max(0, userWallet - plan.price);
+      setUserWallet(remainingBal);
+      setActiveSubscription({
+        status: 'active',
+        planName: plan.name,
+        planId: plan.id,
+        daysRemaining: plan.durationDays,
+        expiresAt: new Date(Date.now() + plan.durationDays * 24 * 60 * 60 * 1000).toLocaleDateString('en-GB'),
+      });
+      Alert.alert(
+        'Pass Activated!',
+        `Your ${plan.name} is now active for ${plan.durationDays} days.`,
+        [{ text: 'Done', onPress: () => loadSubscriptionData() }]
+      );
+    } catch (err) {
+      setLoading(false);
+      const errData = err?.response?.data;
+      if (errData?.insufficient_balance || errData?.credit_wallet) {
+        Alert.alert(
+          'Insufficient Wallet Balance',
+          `Your wallet balance is ₦${userWallet.toLocaleString()}. Pay with Card/Bank or top up your wallet.`,
+          [
+            { text: 'Cancel', style: 'cancel' },
+            { text: 'Pay with Paystack', onPress: () => executeSubscription(plan, 'card') },
+            { text: 'Open Wallet', onPress: () => navigation.navigate('DriverWallet', { initialTab: 'credit' }) }
+          ]
+        );
+      } else {
+        Alert.alert('Subscription Notice', errData?.message || 'Could not process subscription. Please try again.');
+      }
+    }
+  };
+
+  const handleSubscribe = (plan) => {
+    const canUseWallet = userWallet >= plan.price;
     Alert.alert(
-      "Confirm Subscription",
-      `Activate ${plan.name} (${plan.durationDays} Days) for ₦${plan.price.toLocaleString()} (₦${plan.dailyEquivalent}/day)?\n\nFunds will be deducted from your OgaDriver Wallet balance (Balance: ₦${userWallet.toLocaleString()}).`,
+      'Activate Partner Pass',
+      `${plan.name} (${plan.durationDays} Days) — ₦${plan.price.toLocaleString()}\nWallet Balance: ₦${userWallet.toLocaleString()}`,
       [
-        { text: "Cancel", style: "cancel" },
+        { text: 'Cancel', style: 'cancel' },
+        ...(canUseWallet
+          ? [{ text: 'Pay from Wallet', onPress: () => executeSubscription(plan, 'wallet') }]
+          : []),
         {
-          text: "Confirm & Subscribe",
-          onPress: async () => {
-            if (userWallet < plan.price) {
-              Alert.alert(
-                "Insufficient Wallet Balance",
-                `Your wallet balance is ₦${userWallet.toLocaleString()}, but this plan requires ₦${plan.price.toLocaleString()}. Would you like to top up your wallet?`,
-                [
-                  { text: "Later", style: "cancel" },
-                  { text: "Top Up Wallet", onPress: () => navigation.navigate('DriverWallet') }
-                ]
-              );
-              return;
-            }
-
-            setLoading(true);
-            try {
-              const res = await api.post('/subscription/subscribe', {
-                plan_id: plan.id,
-                payment_method: 'wallet'
-              }).catch(() => null);
-
-              setLoading(false);
-              setUserWallet(prev => Math.max(0, prev - plan.price));
-              setActiveSubscription({
-                status: 'active',
-                planName: plan.name,
-                planId: plan.id,
-                daysRemaining: plan.durationDays,
-                expiresAt: new Date(Date.now() + plan.durationDays * 24 * 60 * 60 * 1000).toLocaleDateString('en-GB'),
-                features: plan.features
-              });
-              Alert.alert(
-                "Subscription Active! 🚀",
-                `Your ${plan.name} is now active for ${plan.durationDays} days. Enjoy 0% commission, unmetered clients, and all plan privileges!`,
-                [{ text: "Continue Driving", onPress: () => navigation.goBack() }]
-              );
-            } catch (err) {
-              setLoading(false);
-              Alert.alert("Subscription Failed", err?.response?.data?.message || "Failed to activate subscription. Please try again.");
-            }
-          }
+          text: 'Pay via Paystack (Card/Bank)',
+          onPress: () => executeSubscription(plan, 'card')
         }
       ]
     );
   };
 
+  const handlePaystackNavChange = async (navState) => {
+    const { url } = navState;
+    if (!url) return;
+    if (url.includes('/payments/callback') || url.includes('callback') || url.includes('success')) {
+      setShowPaystackModal(false);
+      setPaystackUrl(null);
+      if (paystackRef) {
+        try {
+          await walletService.verifyPayment(paystackRef);
+        } catch (e) {}
+      }
+      await loadSubscriptionData();
+      Alert.alert('Payment Successful!', 'Your Partner Pass has been activated.');
+    } else if (url.includes('cancel') || url.includes('failed')) {
+      setShowPaystackModal(false);
+      setPaystackUrl(null);
+    }
+  };
+
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: themeStyles.screenBg }}>
-      {/* Flexible HeaderBar */}
-      <HeaderBar 
-        navigation={navigation} 
-        showBack 
-        title="Driver Subscription" 
-        subtitle="0% Commission • From ₦300/day"
+      <HeaderBar
+        navigation={navigation}
+        showBack
+        title="Partner Pass"
+        subtitle="0% commission • Keep 100% earnings"
       />
 
-      <ScrollView className="flex-1 px-4 pt-3 pb-12" showsVerticalScrollIndicator={false}>
-        <View 
-          style={{ 
-            backgroundColor: isDark ? '#121927' : '#ecfdf5',
-            borderColor: isDark ? '#00e588' : '#a7f3d0',
-            borderWidth: 1
-          }}
-          className="rounded-3xl p-5 mb-5 shadow-lg"
-        >
-          <View className="flex-row justify-between items-start mb-2">
-            <View>
-              <View className="flex-row items-center mb-1">
-                <Ionicons name="shield-checkmark" size={16} color={isDark ? "#00e588" : "#059669"} style={{ marginRight: 6 }} />
-                <Text style={{ color: themeStyles.primaryText }} className="font-normal text-base">
-                  {activeSubscription.planName}
+      <ScrollView className="flex-1 px-4 pt-3 pb-10" showsVerticalScrollIndicator={false}>
+        {/* Active Subscription Status Card (Null-Safe) */}
+        {activeSubscription ? (
+          <View
+            style={{
+              backgroundColor: isDark ? '#121927' : '#ecfdf5',
+              borderColor: themeStyles.brandGreen,
+              borderWidth: 1.5
+            }}
+            className="rounded-3xl p-4 mb-4 shadow-md"
+          >
+            <View className="flex-row items-center justify-between">
+              <View className="flex-row items-center flex-1 mr-2">
+                <View className="w-10 h-10 rounded-2xl bg-emerald-500/20 items-center justify-center mr-3">
+                  <Ionicons name="shield-checkmark" size={20} color={themeStyles.brandGreen} />
+                </View>
+                <View className="flex-1">
+                  <Text style={{ color: themeStyles.brandGreen , letterSpacing: 0.5 }} className="text-[10px] font-bold uppercase">
+                    ACTIVE PASS
+                  </Text>
+                  <Text style={{ color: themeStyles.primaryText }} className="text-base font-bold">
+                    {activeSubscription.planName}
+                  </Text>
+                  <Text style={{ color: themeStyles.subText }} className="text-xs">
+                    Valid until {activeSubscription.expiresAt}
+                  </Text>
+                </View>
+              </View>
+              <View className="items-end">
+                <Text style={{ color: themeStyles.brandGreen }} className="text-xl font-black">
+                  {activeSubscription.daysRemaining}d
+                </Text>
+                <Text style={{ color: themeStyles.subText }} className="text-[10px] uppercase">
+                  Remaining
                 </Text>
               </View>
-              <Text style={{ color: themeStyles.subText }} className="text-xs font-normal">
-                Active access • Expires on {activeSubscription.expiresAt}
-              </Text>
-            </View>
-            <View 
-              style={{ backgroundColor: isDark ? 'rgba(0, 229, 136, 0.2)' : '#d1fae5' }}
-              className="px-3 py-1 rounded-full border border-emerald-500/30"
-            >
-              <Text style={{ color: themeStyles.brandGreen }} className="font-normal text-xs">
-                {activeSubscription.daysRemaining} Days Left
-              </Text>
             </View>
           </View>
-
-          {/* Zero Commission Highlight */}
-          <View 
-            style={{ 
-              backgroundColor: isDark ? 'rgba(15, 23, 42, 0.6)' : 'rgba(255, 255, 255, 0.8)',
-              borderColor: isDark ? '#1e293b' : '#e2e8f0',
+        ) : (
+          <View
+            style={{
+              backgroundColor: themeStyles.cardBg,
+              borderColor: themeStyles.cardBorder,
               borderWidth: 1
             }}
-            className="rounded-2xl p-3 mt-2 flex-row items-center justify-between"
+            className="rounded-2xl p-4 mb-4 flex-row items-center justify-between"
           >
-            <View className="flex-row items-center">
-              <Ionicons name="sparkles" size={16} color="#10b981" style={{ marginRight: 6 }} />
-              <Text style={{ color: themeStyles.primaryText }} className="text-xs font-normal">
-                0% Platform Commission
-              </Text>
+            <View className="flex-row items-center flex-1 mr-3">
+              <View className="w-10 h-10 rounded-xl bg-emerald-500/15 items-center justify-center mr-3">
+                <Ionicons name="card-outline" size={20} color={themeStyles.brandGreen} />
+              </View>
+              <View className="flex-1">
+                <Text style={{ color: themeStyles.primaryText }} className="text-sm font-bold">
+                  Keep 100% of Your Earnings
+                </Text>
+                <Text style={{ color: themeStyles.subText }} className="text-xs mt-0.5">
+                  Activate a pass to receive live trips and hires with 0% commission.
+                </Text>
+              </View>
             </View>
-            <Text style={{ color: themeStyles.brandGreen }} className="text-xs font-normal">
-              Keep 100% Earnings
-            </Text>
+            <TouchableOpacity
+              onPress={() => navigation.navigate('DriverWallet')}
+              className="px-3 py-2 rounded-xl bg-emerald-500/10 border border-emerald-500/30"
+            >
+              <Text style={{ color: themeStyles.brandGreen }} className="text-xs font-bold">
+                ₦{userWallet.toLocaleString()}
+              </Text>
+            </TouchableOpacity>
           </View>
-        </View>
+        )}
 
-        {/* Pricing Model Info Banner */}
-        <View 
-          style={{
-            backgroundColor: themeStyles.cardBg,
-            borderColor: themeStyles.cardBorder,
-            borderWidth: 1
-          }}
-          className="rounded-2xl p-4 mb-5 flex-row items-center"
+        {/* Category Switcher: With Car vs Without Car */}
+        <View
+          style={{ backgroundColor: themeStyles.cardBg, borderColor: themeStyles.cardBorder, borderWidth: 1 }}
+          className="flex-row rounded-2xl p-1 mb-4"
         >
-          <View className="w-10 h-10 rounded-xl bg-emerald-500/15 items-center justify-center mr-3 border border-emerald-500/30">
-            <Ionicons name="pricetag-outline" size={20} color="#10b981" />
-          </View>
-          <View className="flex-1">
-            <Text style={{ color: themeStyles.primaryText }} className="font-normal text-xs">
-              Daily Subscription: ₦300 / day
+          <TouchableOpacity
+            onPress={() => setPlanMode('without_car')}
+            style={{
+              backgroundColor: planMode === 'without_car' ? themeStyles.brandGreen : 'transparent'
+            }}
+            className="flex-1 py-2.5 rounded-xl items-center flex-row justify-center"
+          >
+            <Ionicons
+              name="person"
+              size={14}
+              color={planMode === 'without_car' ? '#090d16' : themeStyles.subText}
+              style={{ marginRight: 6 }}
+            />
+            <Text
+              style={{ color: planMode === 'without_car' ? '#090d16' : themeStyles.subText }}
+              className="text-xs font-bold"
+            >
+              Driver Only
             </Text>
-            <Text style={{ color: themeStyles.subText }} className="text-[11px] leading-tight mt-0.5 font-normal">
-              Subscribe for more days to unlock discounts down to ₦150/day. Pay seamlessly with your wallet.
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            onPress={() => setPlanMode('with_car')}
+            style={{
+              backgroundColor: planMode === 'with_car' ? themeStyles.brandGreen : 'transparent'
+            }}
+            className="flex-1 py-2.5 rounded-xl items-center flex-row justify-center"
+          >
+            <Ionicons
+              name="car-sport"
+              size={15}
+              color={planMode === 'with_car' ? '#090d16' : themeStyles.subText}
+              style={{ marginRight: 6 }}
+            />
+            <Text
+              style={{ color: planMode === 'with_car' ? '#090d16' : themeStyles.subText }}
+              className="text-xs font-bold"
+            >
+              Driver with Car
             </Text>
-          </View>
+          </TouchableOpacity>
         </View>
 
-        {/* Plan Cards Section */}
-        <Text style={{ color: themeStyles.primaryText }} className="font-normal text-base uppercase tracking-wider mb-3">
-          Choose Your Access Plan
-        </Text>
-
+        {/* Plans List */}
         {SUBSCRIPTION_PLANS.map((plan) => {
           const isSelected = selectedPlan === plan.id;
           return (
@@ -372,110 +464,130 @@ export default function DriverSubscriptionScreen({ navigation }) {
               style={{
                 backgroundColor: themeStyles.cardBg,
                 borderColor: isSelected ? themeStyles.brandGreen : themeStyles.cardBorder,
-                borderWidth: isSelected ? 2 : 1,
+                borderWidth: isSelected ? 2 : 1
               }}
-              className="rounded-3xl p-5 mb-4 shadow-sm relative"
+              className="rounded-3xl p-4 mb-3.5 shadow-sm"
             >
-              {/* Badges */}
-              {plan.popular && (
-                <View 
-                  style={{ backgroundColor: themeStyles.brandGreen }}
-                  className="absolute -top-3 right-6 px-3 py-1 rounded-full shadow-sm"
-                >
-                  <Text className="text-slate-950 font-normal text-[9px] uppercase tracking-wider">
-                    Most Popular
-                  </Text>
-                </View>
-              )}
-              {plan.bestValue && (
-                <View 
-                  className="absolute -top-3 right-6 px-3 py-1 rounded-full bg-amber-500 shadow-sm"
-                >
-                  <Text className="text-slate-950 font-normal text-[9px] uppercase tracking-wider">
-                    Best Value (50% Off)
-                  </Text>
-                </View>
-              )}
-
               <View className="flex-row justify-between items-start mb-2">
                 <View className="flex-1 mr-2">
-                  <View className="flex-row items-center flex-wrap">
-                    <Text style={{ color: themeStyles.primaryText }} className="font-normal text-lg mr-2">
+                  <View className="flex-row items-center flex-wrap mb-1">
+                    <Text style={{ color: themeStyles.primaryText }} className="text-base font-bold mr-2">
                       {plan.name}
                     </Text>
-                    <View 
-                      style={{
-                        backgroundColor: plan.id === 'daily' ? (isDark ? '#334155' : '#e2e8f0') : (isDark ? 'rgba(0, 229, 136, 0.15)' : 'rgba(5, 150, 105, 0.12)'),
-                        borderColor: plan.id === 'daily' ? 'transparent' : themeStyles.brandGreen,
-                        borderWidth: 1
-                      }}
-                      className="px-2 py-0.5 rounded-md"
-                    >
-                      <Text 
-                        style={{ color: plan.id === 'daily' ? themeStyles.subText : themeStyles.brandGreen }} 
-                        className="text-[10px] font-normal"
-                      >
-                        {plan.savingsLabel}
-                      </Text>
-                    </View>
+                    {plan.popular && (
+                      <View style={{ backgroundColor: themeStyles.brandGreen }} className="px-2 py-0.5 rounded-full">
+                        <Text className="text-slate-950 text-[9px] font-bold uppercase">POPULAR</Text>
+                      </View>
+                    )}
+                    {plan.bestValue && (
+                      <View className="bg-amber-400 px-2 py-0.5 rounded-full">
+                        <Text className="text-slate-950 text-[9px] font-bold uppercase">BEST VALUE</Text>
+                      </View>
+                    )}
                   </View>
-                  <Text className="text-amber-500 font-normal text-xs mt-1">
-                    ₦{plan.dailyEquivalent}/day • {plan.durationDays === 1 ? 'Single Day' : `${plan.durationDays} Days Duration`}
+                  <Text style={{ color: themeStyles.brandGreen }} className="text-xs font-semibold">
+                    {plan.savingsLabel}
                   </Text>
                 </View>
 
                 <View className="items-end">
-                  <Text style={{ color: themeStyles.brandGreen }} className="font-normal text-2xl">
-                    ₦{plan.price.toLocaleString()}
+                  <Text style={{ color: themeStyles.primaryText }} className="text-xl font-black">
+                    ₦{Number(plan.price || 0).toLocaleString()}
                   </Text>
-                  <Text style={{ color: themeStyles.subText }} className="text-[10px] uppercase font-normal">
-                    Total Plan Price
+                  <Text style={{ color: themeStyles.subText }} className="text-[10px]">
+                    {plan.durationDays} {plan.durationDays === 1 ? 'Day' : 'Days'}
                   </Text>
                 </View>
               </View>
 
-              <Text style={{ color: themeStyles.subText }} className="text-xs mb-3 font-normal">
+              <Text style={{ color: themeStyles.subText }} className="text-xs mb-3">
                 {plan.description}
               </Text>
 
-              {/* Features List */}
-              <View 
-                style={{ borderTopColor: themeStyles.cardBorder, borderTopWidth: 1 }} 
-                className="space-y-1.5 pt-2"
-              >
-                {plan.features.map((feat, idx) => (
-                  <View key={idx} className="flex-row items-center">
+              <View className="border-t border-slate-200 dark:border-slate-800 pt-2.5 mb-3">
+                {(plan.features || []).map((feat, i) => (
+                  <View key={i} className="flex-row items-center mb-1.5">
                     <Ionicons name="checkmark-circle" size={14} color={themeStyles.brandGreen} style={{ marginRight: 6 }} />
-                    <Text style={{ color: themeStyles.subText }} className="text-xs font-normal">
+                    <Text style={{ color: themeStyles.primaryText }} className="text-xs flex-1">
                       {feat}
                     </Text>
                   </View>
                 ))}
               </View>
 
-              {/* Action Button */}
               <TouchableOpacity
                 onPress={() => handleSubscribe(plan)}
                 disabled={loading}
-                style={{ 
-                  backgroundColor: isSelected ? themeStyles.brandGreen : (isDark ? '#1e293b' : '#e2e8f0'),
-                  marginTop: 14 
+                style={{
+                  backgroundColor: isSelected ? themeStyles.brandGreen : (isDark ? '#1e293b' : '#e2e8f0')
                 }}
-                className="py-3.5 rounded-2xl items-center justify-center flex-row"
+                className="py-3 rounded-2xl items-center justify-center flex-row"
               >
-                <Text 
-                  style={{ 
-                    color: isSelected ? '#090d16' : themeStyles.primaryText 
-                  }} 
-                  className="font-normal text-xs uppercase tracking-wider"
-                >
-                  Activate Pass • ₦{plan.price.toLocaleString()}
-                </Text>
+                {loading && isSelected ? (
+                  <ActivityIndicator size="small" color="#090d16" />
+                ) : (
+                  <>
+                    <Ionicons
+                      name="flash"
+                      size={15}
+                      color={isSelected ? '#090d16' : themeStyles.primaryText}
+                      style={{ marginRight: 6 }}
+                    />
+                    <Text
+                      style={{ color: isSelected ? '#090d16' : themeStyles.primaryText , letterSpacing: 0.6 }}
+                      className="text-xs font-bold uppercase"
+                    >
+                      Activate {plan.name} • ₦{Number(plan.price || 0).toLocaleString()}
+                    </Text>
+                  </>
+                )}
               </TouchableOpacity>
             </TouchableOpacity>
           );
         })}
       </ScrollView>
+
+      {/* Paystack Checkout Modal */}
+      <Modal
+        visible={showPaystackModal}
+        animationType="slide"
+        onRequestClose={() => setShowPaystackModal(false)}
+      >
+        <SafeAreaView style={{ flex: 1, backgroundColor: themeStyles.screenBg }}>
+          <View
+            style={{ borderBottomColor: themeStyles.cardBorder, borderBottomWidth: 1 }}
+            className="px-4 py-3 flex-row items-center justify-between"
+          >
+            <View className="flex-row items-center">
+              <Ionicons name="lock-closed" size={16} color={themeStyles.brandGreen} style={{ marginRight: 6 }} />
+              <Text style={{ color: themeStyles.primaryText }} className="font-bold text-sm">
+                Paystack Secure Checkout
+              </Text>
+            </View>
+            <TouchableOpacity
+              onPress={() => {
+                setShowPaystackModal(false);
+                setPaystackUrl(null);
+              }}
+              className="px-3 py-1.5 rounded-xl bg-rose-500/15"
+            >
+              <Text className="text-rose-500 text-xs font-bold">Close</Text>
+            </TouchableOpacity>
+          </View>
+          {paystackUrl ? (
+            <WebView
+              source={{ uri: paystackUrl }}
+              onNavigationStateChange={handlePaystackNavChange}
+              startInLoadingState
+              renderLoading={() => (
+                <View className="flex-1 items-center justify-center">
+                  <ActivityIndicator size="large" color={themeStyles.brandGreen} />
+                </View>
+              )}
+            />
+          ) : null}
+        </SafeAreaView>
+      </Modal>
     </SafeAreaView>
   );
 }

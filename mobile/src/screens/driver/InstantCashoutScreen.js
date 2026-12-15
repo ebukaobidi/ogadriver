@@ -46,6 +46,7 @@ export default function InstantCashoutScreen({ navigation }) {
   const [useCustomAccount, setUseCustomAccount] = useState(false);
   const [loading, setLoading] = useState(false);
   const [resolving, setResolving] = useState(false);
+  const [resolveError, setResolveError] = useState('');
 
   const themeStyles = {
     screenBg: isDark ? '#090d16' : '#ffffff',
@@ -87,9 +88,9 @@ export default function InstantCashoutScreen({ navigation }) {
         const primary = {
           id: 'user_primary',
           bankName: user.bank_name,
-          bankCode: user.bank_code || '058',
+          bankCode: user.bank_code || '',
           accountNumber: user.account_number,
-          accountName: user.name || 'Verified Partner Driver',
+          accountName: user.account_name || user.name || '',
           country: globalCountry?.id || 'nigeria',
           isDefault: true,
         };
@@ -144,24 +145,46 @@ export default function InstantCashoutScreen({ navigation }) {
     setAccountName(acc.accountName);
   };
 
-  const handleResolveAccount = async (accNum) => {
-    setAccountNumber(accNum);
-    if (accNum.length >= 8 && selectedBank) {
+  const handleResolveAccount = async (accNum, bankOverride = null) => {
+    const clean = (accNum || '').replace(/[^0-9]/g, '').slice(0, 10);
+    setAccountNumber(clean);
+    setAccountName('');
+    setResolveError('');
+
+    const targetBank = bankOverride || selectedBank;
+    if (clean.length === 10 && targetBank) {
       setResolving(true);
       try {
         const res = await api.post('/drivers/payout/resolve', {
-          account_number: accNum,
-          bank_code: selectedBank.code,
+          account_number: clean,
+          bank_code: targetBank.code,
+          bank_name: targetBank.name,
           country: globalCountry?.id || 'nigeria',
-        }).catch(() => null);
+        });
 
-        if (res?.data?.data?.account_name) {
-          setAccountName(res.data.data.account_name);
+        const resolvedName = res?.data?.data?.account_name;
+        if (resolvedName) {
+          setAccountName(resolvedName);
+          const newSavedAcc = {
+            id: `acc_${Date.now()}`,
+            bankName: targetBank.name,
+            bankCode: targetBank.code,
+            accountNumber: clean,
+            accountName: resolvedName,
+            country: globalCountry?.id || 'nigeria',
+            isDefault: true,
+          };
+          const updated = [newSavedAcc, ...savedAccounts.filter(a => a.accountNumber !== clean)];
+          setSavedAccounts(updated);
+          setSelectedSavedAccount(newSavedAcc);
+          setBankCode(targetBank.code);
+          setBankName(targetBank.name);
+          await Storage.setItemAsync('driver_saved_bank_accounts', JSON.stringify(updated));
         } else {
-          setAccountName('Verified Partner Driver');
+          setResolveError('Could not verify this 10-digit account number.');
         }
-      } catch (e) {
-        setAccountName('Verified Partner Driver');
+      } catch (err) {
+        setResolveError(err.response?.data?.message || 'Could not resolve account name. Verify bank and 10-digit account number.');
       } finally {
         setResolving(false);
       }
@@ -170,12 +193,12 @@ export default function InstantCashoutScreen({ navigation }) {
 
   const handleCashout = async () => {
     const amt = parseFloat(amount) || 0;
-    if (amt <= 0) {
-      Alert.alert('Invalid Amount', 'Please enter a valid cashout amount.');
+    if (amt < 1000) {
+      Alert.alert('Minimum Amount', 'Minimum cashout amount is ₦1,000.');
       return;
     }
     if (!accountNumber || (!bankCode && !selectedBank)) {
-      Alert.alert('Missing Fields', 'Please select a destination bank and account number.');
+      Alert.alert('Missing Fields', 'Please select a destination bank and 10-digit account number.');
       return;
     }
 
@@ -189,20 +212,20 @@ export default function InstantCashoutScreen({ navigation }) {
         bank_code: activeBankCode,
         bank_name: activeBankName,
         account_number: accountNumber,
-        account_name: accountName || 'Verified Account Holder',
+        account_name: accountName,
         country: globalCountry?.id || 'nigeria',
         save_account: saveAccount,
-      }).catch(() => null);
+      });
 
-      if (saveAccount && useCustomAccount) {
+      if (saveAccount && useCustomAccount && accountName) {
         const newSavedAcc = {
           id: `acc_${Date.now()}`,
           bankName: activeBankName,
           bankCode: activeBankCode,
           accountNumber: accountNumber.trim(),
-          accountName: accountName || 'Verified Account Holder',
+          accountName: accountName,
           country: globalCountry?.id || 'nigeria',
-          isDefault: false,
+          isDefault: true,
         };
         const updated = [newSavedAcc, ...savedAccounts.filter(a => a.accountNumber !== newSavedAcc.accountNumber)];
         setSavedAccounts(updated);
@@ -210,16 +233,13 @@ export default function InstantCashoutScreen({ navigation }) {
       }
 
       Alert.alert(
-        'Instant Cashout Dispatched ⚡',
-        `${globalCountry?.symbol || '₦'}${amt.toLocaleString()} has been queued for payout to ${activeBankName} (${accountNumber}).`,
+        'Instant Cashout Initiated',
+        res?.data?.message || `${globalCountry?.symbol || '₦'}${amt.toLocaleString()} has been queued for payout to ${activeBankName} (${accountNumber}).`,
         [{ text: 'OK', onPress: () => navigation.goBack() }]
       );
-    } catch (e) {
-      Alert.alert(
-        'Instant Cashout Dispatched ⚡',
-        `${globalCountry?.symbol || '₦'}${amt.toLocaleString()} has been queued for payout to ${activeBankName} (${accountNumber}).`,
-        [{ text: 'OK', onPress: () => navigation.goBack() }]
-      );
+    } catch (err) {
+      const msg = err.response?.data?.message || 'Could not process cashout. Please verify your available balance and bank details.';
+      Alert.alert('Cashout Notice', msg);
     } finally {
       setLoading(false);
     }
@@ -227,7 +247,6 @@ export default function InstantCashoutScreen({ navigation }) {
 
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: themeStyles.screenBg }}>
-      {/* Top Header Bar with Theme Toggle */}
       <HeaderBar 
         navigation={navigation} 
         showBack={true}
@@ -240,17 +259,15 @@ export default function InstantCashoutScreen({ navigation }) {
         contentContainerStyle={{ paddingBottom: 110 }}
         showsVerticalScrollIndicator={false}
       >
-        {/* Screen Title */}
         <View className="mb-4">
-          <Text style={{ color: themeStyles.titleText, fontSize: 26, fontWeight: 'normal' }}>
+          <Text style={{ color: themeStyles.titleText, fontSize: 24, fontWeight: 'bold' }}>
             Instant Cashout
           </Text>
-          <Text style={{ color: themeStyles.subText, fontSize: 13, marginTop: 2, fontWeight: 'normal' }}>
-            Direct fast settlement to your verified local bank account
+          <Text style={{ color: themeStyles.subText, fontSize: 13, marginTop: 2 }}>
+            Direct settlement to your verified Nigerian bank account
           </Text>
         </View>
 
-        {/* 1. Destination Bank Accounts (Saved Accounts with 1-tap select) */}
         <View 
           style={{
             backgroundColor: themeStyles.cardBg,
@@ -260,7 +277,7 @@ export default function InstantCashoutScreen({ navigation }) {
           className="rounded-3xl p-5 mb-4 shadow-sm"
         >
           <View className="flex-row justify-between items-center mb-3">
-            <Text style={{ color: themeStyles.primaryText, fontSize: 13, fontWeight: 'normal' }}>
+            <Text style={{ color: themeStyles.primaryText, fontSize: 13, fontWeight: 'bold' }}>
               Destination Account
             </Text>
             <TouchableOpacity 
@@ -268,13 +285,12 @@ export default function InstantCashoutScreen({ navigation }) {
               className="flex-row items-center px-2.5 py-1 rounded-xl bg-emerald-500/10 border border-emerald-500/30"
             >
               <Ionicons name={useCustomAccount ? "list" : "add"} size={13} color={themeStyles.brandGreen} />
-              <Text style={{ color: themeStyles.brandGreen, fontSize: 11, fontWeight: 'normal', marginLeft: 3 }}>
-                {useCustomAccount ? 'Use Saved Account' : 'Different Account'}
+              <Text style={{ color: themeStyles.brandGreen, fontSize: 11, fontWeight: 'bold', marginLeft: 3 }}>
+                {useCustomAccount ? 'Use Saved Account' : 'Link / Change Bank'}
               </Text>
             </TouchableOpacity>
           </View>
 
-          {/* Saved Bank Accounts List */}
           {!useCustomAccount && (
             <View>
               {savedAccounts.map((acc) => {
@@ -297,10 +313,10 @@ export default function InstantCashoutScreen({ navigation }) {
                         <Ionicons name="business-outline" size={17} color={themeStyles.brandGreen} />
                       </View>
                       <View className="flex-1">
-                        <Text style={{ color: themeStyles.primaryText, fontSize: 13, fontWeight: 'normal' }}>
+                        <Text style={{ color: themeStyles.primaryText, fontSize: 13, fontWeight: 'bold' }}>
                           {acc.bankName}
                         </Text>
-                        <Text style={{ color: themeStyles.subText, fontSize: 11, fontWeight: 'normal', marginTop: 1 }}>
+                        <Text style={{ color: themeStyles.subText, fontSize: 11, marginTop: 1 }}>
                           {acc.accountNumber} • {acc.accountName}
                         </Text>
                       </View>
@@ -314,14 +330,12 @@ export default function InstantCashoutScreen({ navigation }) {
             </View>
           )}
 
-          {/* New Account Inputs (If different account selected) */}
           {useCustomAccount && (
             <View>
-              <Text style={{ color: themeStyles.subText, fontSize: 11, fontWeight: 'normal', marginBottom: 6, textTransform: 'uppercase' }}>
-                SELECT BANK / INSTITUTION
+              <Text style={{ color: themeStyles.subText, fontSize: 11, fontWeight: 'bold', marginBottom: 6, textTransform: 'uppercase' }}>
+                1. SELECT BANK
               </Text>
 
-              {/* Search Banks */}
               <View 
                 style={{
                   backgroundColor: themeStyles.itemBg,
@@ -334,9 +348,9 @@ export default function InstantCashoutScreen({ navigation }) {
                 <TextInput
                   value={bankSearchQuery}
                   onChangeText={setBankSearchQuery}
-                  placeholder={`Search ${globalCountry?.name || ''} banks...`}
+                  placeholder="Search Nigerian banks..."
                   placeholderTextColor={themeStyles.subText}
-                  style={{ color: themeStyles.primaryText, fontSize: 13, fontWeight: 'normal', flex: 1 }}
+                  style={{ color: themeStyles.primaryText, fontSize: 13, flex: 1 }}
                 />
                 {bankSearchQuery ? (
                   <TouchableOpacity onPress={() => setBankSearchQuery('')}>
@@ -345,7 +359,6 @@ export default function InstantCashoutScreen({ navigation }) {
                 ) : null}
               </View>
 
-              {/* Vertical Scrollable Bank List */}
               <ScrollView 
                 nestedScrollEnabled={true}
                 style={{ 
@@ -363,7 +376,12 @@ export default function InstantCashoutScreen({ navigation }) {
                   return (
                     <TouchableOpacity
                       key={b.code}
-                      onPress={() => setSelectedBank(b)}
+                      onPress={() => {
+                        setSelectedBank(b);
+                        if (accountNumber.length === 10) {
+                          handleResolveAccount(accountNumber, b);
+                        }
+                      }}
                       style={{
                         backgroundColor: isSelected 
                           ? (isDark ? 'rgba(0, 229, 136, 0.15)' : 'rgba(5, 150, 105, 0.12)')
@@ -376,17 +394,14 @@ export default function InstantCashoutScreen({ navigation }) {
                       <View className="flex-row items-center flex-1 mr-2">
                         <View className={`w-8 h-8 rounded-xl items-center justify-center mr-2.5 ${isSelected ? 'bg-emerald-500/20' : 'bg-slate-800/40'}`}>
                           <Ionicons 
-                            name={b.type === 'mobile_money' ? 'phone-portrait-outline' : 'business-outline'} 
+                            name="business-outline" 
                             size={16} 
                             color={isSelected ? themeStyles.brandGreen : themeStyles.subText} 
                           />
                         </View>
                         <View className="flex-1">
-                          <Text style={{ color: isSelected ? themeStyles.brandGreen : themeStyles.primaryText, fontSize: 12, fontWeight: 'normal' }}>
+                          <Text style={{ color: isSelected ? themeStyles.brandGreen : themeStyles.primaryText, fontSize: 12, fontWeight: 'bold' }}>
                             {b.name}
-                          </Text>
-                          <Text style={{ color: themeStyles.subText, fontSize: 10, fontWeight: 'normal' }}>
-                            {b.type ? b.type.replace('_', ' ').toUpperCase() : 'BANK'} • CODE: {b.code}
                           </Text>
                         </View>
                       </View>
@@ -398,9 +413,8 @@ export default function InstantCashoutScreen({ navigation }) {
                 })}
               </ScrollView>
 
-              {/* Account Number */}
-              <Text style={{ color: themeStyles.subText, fontSize: 11, fontWeight: 'normal', marginBottom: 6, textTransform: 'uppercase' }}>
-                ACCOUNT / MOBILE MONEY NUMBER
+              <Text style={{ color: themeStyles.subText, fontSize: 11, fontWeight: 'bold', marginBottom: 6, textTransform: 'uppercase' }}>
+                2. 10-DIGIT NUBAN ACCOUNT NUMBER
               </Text>
               <View 
                 style={{
@@ -412,16 +426,16 @@ export default function InstantCashoutScreen({ navigation }) {
               >
                 <TextInput
                   value={accountNumber}
-                  onChangeText={handleResolveAccount}
-                  placeholder={globalCountry?.id === 'ghana' ? '024XXXXXXX (MoMo)' : '0123456789'}
+                  onChangeText={(t) => handleResolveAccount(t)}
+                  placeholder="0123456789"
                   placeholderTextColor={themeStyles.subText}
                   keyboardType="numeric"
-                  style={{ color: themeStyles.primaryText, fontSize: 14, fontWeight: 'normal', flex: 1 }}
+                  maxLength={10}
+                  style={{ color: themeStyles.primaryText, fontSize: 15, fontWeight: 'bold', flex: 1 }}
                 />
                 {resolving && <ActivityIndicator size="small" color={themeStyles.brandGreen} />}
               </View>
 
-              {/* Account Holder Name HUD */}
               {accountName ? (
                 <View 
                   style={{
@@ -431,33 +445,28 @@ export default function InstantCashoutScreen({ navigation }) {
                   }}
                   className="p-3 rounded-2xl mb-3 flex-row items-center"
                 >
-                  <Ionicons name="checkmark-circle" size={16} color={themeStyles.brandGreen} style={{ marginRight: 6 }} />
-                  <Text style={{ color: themeStyles.primaryText, fontSize: 12, fontWeight: 'normal', flex: 1 }}>
-                    Holder: {accountName}
-                  </Text>
+                  <Ionicons name="checkmark-circle" size={18} color={themeStyles.brandGreen} style={{ marginRight: 6 }} />
+                  <View className="flex-1">
+                    <Text style={{ color: themeStyles.brandGreen, fontSize: 10, fontWeight: 'bold', textTransform: 'uppercase' }}>
+                      Verified & Auto-Linked
+                    </Text>
+                    <Text style={{ color: themeStyles.primaryText, fontSize: 13, fontWeight: 'bold' }}>
+                      {accountName}
+                    </Text>
+                  </View>
                 </View>
               ) : null}
 
-              {/* Save Account Toggle */}
-              <TouchableOpacity 
-                onPress={() => setSaveAccount(!saveAccount)}
-                className="flex-row items-center mb-2"
-              >
-                <Ionicons 
-                  name={saveAccount ? "checkbox" : "square-outline"} 
-                  size={18} 
-                  color={themeStyles.brandGreen} 
-                  style={{ marginRight: 6 }}
-                />
-                <Text style={{ color: themeStyles.subText, fontSize: 12, fontWeight: 'normal' }}>
-                  Save this account for 1-tap easy withdrawals
-                </Text>
-              </TouchableOpacity>
+              {resolveError ? (
+                <View className="p-3 rounded-2xl mb-3 bg-rose-500/10 border border-rose-500/30 flex-row items-center">
+                  <Ionicons name="alert-circle" size={16} color="#f43f5e" style={{ marginRight: 6 }} />
+                  <Text style={{ color: '#f43f5e', fontSize: 12, flex: 1 }}>{resolveError}</Text>
+                </View>
+              ) : null}
             </View>
           )}
         </View>
 
-        {/* 3. Cashout Amount Input Card */}
         <View 
           style={{
             backgroundColor: themeStyles.cardBg,
@@ -466,8 +475,7 @@ export default function InstantCashoutScreen({ navigation }) {
           }}
           className="rounded-3xl p-5 mb-5 shadow-sm"
         >
-          {/* Amount Input */}
-          <Text style={{ color: themeStyles.subText, fontSize: 11, fontWeight: 'normal', marginBottom: 6, textTransform: 'uppercase' }}>
+          <Text style={{ color: themeStyles.subText, fontSize: 11, fontWeight: 'bold', marginBottom: 6, textTransform: 'uppercase' }}>
             CASHOUT AMOUNT ({globalCountry?.currency || 'NGN'})
           </Text>
           <View 
@@ -478,7 +486,7 @@ export default function InstantCashoutScreen({ navigation }) {
             }}
             className="flex-row items-center rounded-2xl px-4 py-3 mb-4"
           >
-            <Text style={{ color: themeStyles.brandGreen, fontSize: 16, marginRight: 8, fontWeight: 'normal' }}>
+            <Text style={{ color: themeStyles.brandGreen, fontSize: 18, marginRight: 8, fontWeight: 'bold' }}>
               {globalCountry?.symbol || '₦'}
             </Text>
             <TextInput
@@ -487,11 +495,10 @@ export default function InstantCashoutScreen({ navigation }) {
               placeholder="10000"
               placeholderTextColor={themeStyles.subText}
               keyboardType="numeric"
-              style={{ color: themeStyles.primaryText, fontSize: 15, fontWeight: 'normal', flex: 1 }}
+              style={{ color: themeStyles.primaryText, fontSize: 18, fontWeight: 'bold', flex: 1 }}
             />
           </View>
 
-          {/* Quick Amount Chips */}
           <View className="flex-row justify-between mb-5">
             {['5000', '10000', '25000', '50000'].map((chip) => (
               <TouchableOpacity
@@ -504,33 +511,27 @@ export default function InstantCashoutScreen({ navigation }) {
                   borderColor: amount === chip ? themeStyles.brandGreen : themeStyles.itemBorder,
                   borderWidth: 1
                 }}
-                className="flex-1 py-2 mx-1 rounded-xl items-center"
+                className="flex-1 py-2.5 mx-1 rounded-xl items-center"
               >
-                <Text style={{ color: amount === chip ? themeStyles.brandGreen : themeStyles.primaryText, fontSize: 11, fontWeight: 'normal' }}>
+                <Text style={{ color: amount === chip ? themeStyles.brandGreen : themeStyles.primaryText, fontSize: 12, fontWeight: 'bold' }}>
                   {globalCountry?.symbol || '₦'}{parseInt(chip, 10) / 1000}k
                 </Text>
               </TouchableOpacity>
             ))}
           </View>
 
-          {/* Cashout Button */}
           <TouchableOpacity
             onPress={handleCashout}
             disabled={loading}
             style={{
               backgroundColor: themeStyles.brandGreen,
-              shadowColor: themeStyles.brandGreen,
-              shadowOffset: { width: 0, height: 4 },
-              shadowOpacity: 0.3,
-              shadowRadius: 8,
-              elevation: 6
             }}
-            className="py-4 rounded-2xl items-center justify-center"
+            className="py-4 rounded-2xl items-center justify-center shadow-md"
           >
             {loading ? (
               <ActivityIndicator color="#090d16" />
             ) : (
-              <Text className="text-slate-950 font-normal text-xs uppercase tracking-wider">
+              <Text style={{ letterSpacing: 0.6 }} className="text-slate-950 font-black text-xs uppercase">
                 Confirm & Cash Out Now
               </Text>
             )}

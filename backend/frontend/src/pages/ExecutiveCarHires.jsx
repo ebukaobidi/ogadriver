@@ -69,7 +69,7 @@ const ExecutiveCarHires = () => {
             Executive Car Hiring Directory
           </h1>
           <p className="text-slate-400 max-w-2xl mx-auto text-sm md:text-base">
-            Discover verified executive car hire services offering luxury sedans, armored vehicles, and professional chauffeur services across Nigeria.
+            Discover verified executive car hire services offering luxury sedans, armored vehicles, and professional driver services across Nigeria.
           </p>
         </div>
 

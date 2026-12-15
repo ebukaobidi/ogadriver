@@ -45,7 +45,7 @@ const IdentityBadgeScreen = ({ driver, user, isIndependent, guarantorAUnlocked, 
             Universal Driver Identity Badge
           </h4>
           <p className="text-xs text-slate-400 mt-1">
-            Official proof of verification for passenger rides and corporate chauffeur contracts.
+            Official proof of verification for passenger rides and corporate driver contracts.
           </p>
         </div>
 

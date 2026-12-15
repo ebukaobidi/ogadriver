@@ -1,4 +1,12 @@
-const CACHE_NAME = 'ogadriver-v1';
+const CACHE_NAME = 'ogadriver-v2';
+const SENSITIVE_PATH_PREFIXES = [
+  '/api',
+  '/sanctum',
+  '/admin',
+  '/storage/driver-documents',
+  '/wallet',
+  '/payments',
+];
 const urlsToCache = [
   '/',
   '/driver',
@@ -19,19 +27,24 @@ self.addEventListener('install', (event) => {
   );
 });
 
-// Message event - respond to SKIP_WAITING
+// Message event - respond to SKIP_WAITING and logout cache cleanup
 self.addEventListener('message', (event) => {
   if (event.data && event.data.type === 'SKIP_WAITING') {
     self.skipWaiting();
   }
+  if (event.data && event.data.type === 'CLEAR_PRIVATE_CACHE') {
+    event.waitUntil(
+      caches.keys().then((names) => Promise.all(names.map((n) => caches.delete(n))))
+    );
+  }
 });
 
-// Fetch event - serve from cache, fall back to network
+// Fetch event - serve public shell from cache, NEVER cache sensitive/authenticated endpoints
 self.addEventListener('fetch', (event) => {
-  // Do not intercept or cache non-GET, API, or auth requests
   if (event.request.method !== 'GET') return;
+  if (event.request.headers.has('Authorization')) return;
   const url = new URL(event.request.url);
-  if (url.pathname.startsWith('/api') || url.pathname.startsWith('/sanctum')) return;
+  if (SENSITIVE_PATH_PREFIXES.some((prefix) => url.pathname.startsWith(prefix))) return;
 
   event.respondWith(
     caches.match(event.request)

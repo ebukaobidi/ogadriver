@@ -129,7 +129,7 @@ const VehicleAndRatesScreen = ({
             <p className="text-xs text-slate-400 mt-1">
               {isVehicleRequired 
                 ? 'Provide accurate vehicle information for dispatch, insurance matching, and passenger trust.' 
-                : 'You are currently set as Fleet Operative. You can still set your expected earnings rates below.'}
+                : 'You are currently set as Driver Partner. You can still set your expected earnings rates below.'}
             </p>
           </div>
           {isVehicleRequired && (
@@ -190,7 +190,7 @@ const VehicleAndRatesScreen = ({
         ) : (
           <div className="rounded-2xl border border-white/5 bg-slate-900/50 p-4 mb-4 flex items-center gap-3 text-slate-400 text-xs">
             <Info className="h-5 w-5 text-blue-400 shrink-0" />
-            <span>Vehicle specifications are optional for Fleet Operatives since your vehicle is provided by the employer.</span>
+            <span>Vehicle specifications are optional for Driver Partners since your vehicle is provided by the employer.</span>
           </div>
         )}
 
@@ -215,7 +215,7 @@ const VehicleAndRatesScreen = ({
                 />
               </div>
             </Field>
-            <Field label="Expected Monthly Rate (₦)" hint="Full-time / monthly private chauffeur contracts">
+            <Field label="Expected Monthly Rate (₦)" hint="Full-time / monthly personal driver contracts">
               <div className="relative">
                 <span className="absolute left-4 top-3 text-sm font-bold text-slate-400">₦</span>
                 <input 

@@ -1,41 +1,59 @@
-import React, { useState } from 'react';
-import { View, Text, TouchableOpacity, ScrollView, Modal, Alert, ActivityIndicator } from 'react-native';
+import React, { useState, useEffect } from 'react';
+import { View, Text, TextInput, TouchableOpacity, ScrollView, Modal, Alert, ActivityIndicator } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import * as DocumentPicker from 'expo-document-picker';
+import * as ImagePicker from 'expo-image-picker';
 import { useTheme } from '../../context/ThemeContext';
+import { api, authService, driverService } from '../../api/api';
+import OnboardingHeader from '../../components/OnboardingHeader';
 
+/**
+ * Step 3 of driver onboarding: verification. Every document selected here is
+ * uploaded to the backend immediately (real file, real verification queue), and
+ * the vehicle/licence/work data collected in Step 2 is persisted to the driver
+ * profile before the partner dashboard opens.
+ */
 export default function DriverApplicationReviewScreen({ route, navigation }) {
-  const { isDark } = useTheme();
-  // Get driver parameters from previous steps
-  const driverStatus = route.params?.driverStatus || 'no_car'; 
+  // Onboarding is intentionally ALWAYS light — calm and consistent across all
+  // three steps regardless of the app's theme setting.
+  const isDark = false;
+  const driverStatus = route.params?.driverStatus || 'no_car';
   const registeredUser = route.params?.registeredUser || {};
   const isWithCar = driverStatus === 'with_car';
   const vehicleDetails = route.params?.vehicleDetails || null;
-  
-  // Friction-free initial onboarding documents:
-  // ONLY essential driver identification so drivers can sign up in under 2 minutes without drop-off.
-  // Note: Guarantor Verification is NEVER required during immediate registration.
-  // For drivers without a car, guarantor verification is handled subsequently in their compliance portal before vehicle allocation.
+  const licenseNumber = route.params?.licenseNumber || '';
+  const yearsExperience = route.params?.yearsExperience || '';
+  const workPreferences = route.params?.workPreferences || {};
+
+  // Doc IDs match the canonical backend document_type whitelist in DriverController.
   const commonDocs = [
-    { id: 'driversLicense', title: "FRSC Driver's Licence", subtitle: "Clear photo showing license class and expiry date", required: true },
-    { id: 'identityCard', title: "Government ID (NIN / Voter / Int'l Passport)", subtitle: "National identity verification", required: true },
-    { id: 'profilePhoto', title: "Driver Profile Photo (Selfie)", subtitle: "Clear face photo for your verified partner badge", required: true },
+    { id: 'driversLicense', type: 'drivers_license', title: "FRSC Driver's Licence", subtitle: 'Valid licence with expiry date', required: true, requiresExpiry: true },
+    { id: 'identityCard', type: 'government_id', title: 'Government ID / NIN Slip', subtitle: 'National ID verification', required: true, requiresExpiry: false },
+    { id: 'profilePhoto', type: 'profile_photo', title: 'Profile Photo', subtitle: 'Clear face selfie', required: true, requiresExpiry: false },
   ];
 
   const carDocs = [
-    { id: 'vehicleRegistration', title: "Vehicle Registration", subtitle: "Vehicle license or ownership proof", required: true },
-    { id: 'vehicleInsurance', title: "Vehicle Insurance Certificate", subtitle: "Valid motor insurance policy", required: false },
+    { id: 'vehicleRegistration', type: 'vehicle_registration', title: 'Vehicle License', subtitle: 'Proof of registration', required: true, requiresExpiry: true },
+    { id: 'vehicleInsurance', type: 'insurance', title: 'Vehicle Insurance', subtitle: 'Valid insurance policy', required: false, requiresExpiry: true },
+    { id: 'vehicleExterior', type: 'vehicle_exterior', title: 'Vehicle Exterior Photos', subtitle: 'Clear front, side & license plate views', required: true, requiresExpiry: false },
+    { id: 'vehicleInterior', type: 'vehicle_interior', title: 'Vehicle Interior & Cabin', subtitle: 'Clean seats, dashboard & working AC', required: true, requiresExpiry: false },
   ];
 
   const requiredDocs = isWithCar ? [...commonDocs, ...carDocs] : commonDocs;
   const totalDocs = requiredDocs.length;
 
   const [uploadedDocs, setUploadedDocs] = useState({});
+  const [uploadingDocId, setUploadingDocId] = useState(null);
   const [modalVisible, setModalVisible] = useState(false);
   const [activeDoc, setActiveDoc] = useState(null);
-  const [isScanning, setIsScanning] = useState(false);
+  const [expiryDate, setExpiryDate] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [driverId, setDriverId] = useState(
+    route.params?.registeredUser?.driver_id ||
+    route.params?.registeredUser?.driver?.id ||
+    null
+  );
 
   const themeStyles = {
     screenBg: isDark ? '#090d16' : '#ffffff',
@@ -46,420 +64,425 @@ export default function DriverApplicationReviewScreen({ route, navigation }) {
     subText: isDark ? '#94a3b8' : '#64748b',
     brandGreen: isDark ? '#00e588' : '#059669',
     itemBg: isDark ? '#090d16' : '#ffffff',
-    itemBorder: isDark ? '#1e293b' : '#cbd5e1',
-    headerBtnBg: isDark ? '#0f172a' : '#f1f5f9',
-    headerBtnBorder: isDark ? '#1e293b' : '#e2e8f0',
+    itemBorder: isDark ? '#1e293b' : '#e2e8f0',
   };
+
+  useEffect(() => {
+    const resolveDriver = async () => {
+      const meRes = await api.get('/auth/me', { timeout: 8000 }).catch(() => null);
+      const liveUser = meRes?.data?.user || meRes?.data?.data || (await authService.getUser().catch(() => null));
+      const id = liveUser?.driver_id || liveUser?.driver?.id || null;
+      setDriverId(id);
+    };
+    resolveDriver();
+  }, []);
 
   const uploadedCount = Object.keys(uploadedDocs).length;
   const progressPercent = Math.round((uploadedCount / totalDocs) * 100);
+  const missingRequired = requiredDocs.filter((d) => d.required && !uploadedDocs[d.id]);
 
   const openUploadModal = (doc) => {
     setActiveDoc(doc);
+    setExpiryDate('');
     setModalVisible(true);
   };
 
-  const handleManualUpload = async () => {
-    setModalVisible(false);
+  const handlePick = async (useCamera = false) => {
     try {
-      const result = await DocumentPicker.getDocumentAsync({
-        type: ['image/*', 'application/pdf'],
-        copyToCacheDirectory: true,
-      });
-      
-      if (!result.canceled && result.assets && result.assets.length > 0) {
-        setUploadedDocs(prev => ({
-          ...prev,
-          [activeDoc.id]: result.assets[0]
-        }));
+      let asset = null;
+      if (useCamera) {
+        const perm = await ImagePicker.requestCameraPermissionsAsync();
+        if (!perm.granted) {
+          Alert.alert('Permission Needed', 'Please allow camera access to snap your document.');
+          return;
+        }
+        const res = await ImagePicker.launchCameraAsync({ quality: 0.8, allowsEditing: true });
+        if (!res.canceled && res.assets?.[0]) asset = res.assets[0];
+      } else {
+        const res = await DocumentPicker.getDocumentAsync({
+          type: ['image/*', 'application/pdf'],
+          copyToCacheDirectory: true,
+        });
+        if (!res.canceled && res.assets?.[0]) asset = res.assets[0];
+      }
+      if (!asset) return;
+
+      if (activeDoc?.requiresExpiry !== false) {
+        const dateRe = /^\d{4}-\d{2}-\d{2}$/;
+        if (!dateRe.test(expiryDate) || new Date(expiryDate) <= new Date()) {
+          Alert.alert('Expiry Date Required', 'Enter the expiry date printed on the document as YYYY-MM-DD (must be a future date).');
+          return;
+        }
+      }
+      if (!driverId) {
+        Alert.alert('Profile Not Ready', 'Your driver profile is still being created. Please try again in a moment.');
+        return;
+      }
+
+      setModalVisible(false);
+      setUploadingDocId(activeDoc.id);
+      try {
+        const formData = new FormData();
+        formData.append('document_type', activeDoc.type);
+        formData.append('document_number', 'N/A');
+        if (expiryDate) {
+          formData.append('expiry_date', expiryDate);
+        }
+        formData.append('file', {
+          uri: asset.uri,
+          name: asset.name || `${activeDoc.type}_${Date.now()}.jpg`,
+          type: asset.mimeType || 'image/jpeg',
+        });
+        await driverService.uploadDocument(driverId, formData);
+        setUploadedDocs((prev) => ({ ...prev, [activeDoc.id]: { uploaded: true } }));
+      } catch (error) {
+        const resData = error.response?.data;
+        const reason = typeof resData?.message === 'string'
+          ? resData.message
+          : (resData?.errors ? Object.values(resData.errors).flat()[0] : 'Could not upload. Please try again.');
+        Alert.alert('Upload Failed', String(reason || 'Upload failed'));
+      } finally {
+        setUploadingDocId(null);
       }
     } catch (err) {
       console.log('Error picking document', err);
     }
   };
 
-  const handleAIOCRScan = () => {
-    setIsScanning(true);
-    // Simulate AI OCR scanning
-    setTimeout(() => {
-      setIsScanning(false);
-      setModalVisible(false);
-      setUploadedDocs(prev => ({
-        ...prev,
-        [activeDoc.id]: { name: `AI_Verified_${activeDoc.id}.jpg`, uri: 'ocr_verified_uri' }
-      }));
+  const handleFinalSubmit = async () => {
+    if (missingRequired.length > 0) {
       Alert.alert(
-        "AI OCR Verified! ✓",
-        `Details from your ${activeDoc.title} have been verified and extracted into compliance records.`
-      );
-    }, 1200);
-  };
-
-  const handleFinalSubmit = () => {
-    // Only require Driver's License or Government ID to complete signup
-    if (!uploadedDocs['driversLicense'] && !uploadedDocs['identityCard']) {
-      Alert.alert(
-        "Upload Driver's Licence",
-        "Please snap or upload your FRSC Driver's Licence or NIN Government ID to complete your initial sign-up."
+        'Documents Required',
+        `Please upload: ${missingRequired.map((d) => d.title).join(', ')}. These are required before your application can be reviewed.`
       );
       return;
     }
 
     setSubmitting(true);
-    setTimeout(() => {
+    try {
+      // Persist the Step 2 profile data (licence, vehicle, preferences) now —
+      // it previously lived only in navigation params and never reached the server.
+      if (driverId) {
+        // Licence & experience go on the driver record…
+        await api.put(`/drivers/${driverId}`, {
+          license_number: licenseNumber || undefined,
+          years_of_experience: parseInt(yearsExperience, 10) || 0,
+          has_vehicle: isWithCar,
+          service_mode: isWithCar ? 'driver_with_vehicle' : 'driver_only',
+        }).catch(() => null);
+
+        // …vehicle details go through the dedicated vehicle endpoint.
+        if (isWithCar && vehicleDetails) {
+          await api.post('/drivers/update-vehicle', {
+            make: vehicleDetails.make,
+            model: vehicleDetails.model || null,
+            year: vehicleDetails.year ? String(vehicleDetails.year) : null,
+            color: vehicleDetails.colour || null,
+            plate_number: vehicleDetails.plateNumber,
+            ownership_type: vehicleDetails.ownershipType || 'personal',
+            is_armored: !!vehicleDetails.isArmored,
+            vehicle_type: vehicleDetails.vehicleTier || null,
+          }).catch(() => null);
+        }
+      }
+
+      const currentUser = await authService.getUser().catch(() => null);
       setSubmitting(false);
       Alert.alert(
-        "Account Created! 🎉",
-        isWithCar 
-          ? "Your partner registration has been submitted. You can now access your dashboard and start accepting trips once road credentials are verified!"
-          : "Your partner registration is active! As a fleet operative seeking placement without a car, you will be invited to complete your Guarantor dossier directly from your profile when matched with an employer vehicle.",
+        'Application Submitted',
+        'Your documents are in the verification queue. You can track their status anytime under Profile → Documents.',
         [
           {
-            text: "Open Dashboard",
+            text: 'Open Dashboard',
             onPress: () => {
-              if (navigation.canGoBack()) navigation.popToTop();
-              navigation.replace ? navigation.replace('Login') : navigation.navigate('Login');
-            }
-          }
+              if (route.params?.onLogin && (currentUser || registeredUser?.id)) {
+                route.params.onLogin(currentUser || registeredUser);
+              } else {
+                navigation.navigate('Login');
+              }
+            },
+          },
         ]
       );
-    }, 1200);
+    } catch (e) {
+      setSubmitting(false);
+      navigation.navigate('Login');
+    }
   };
 
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: themeStyles.screenBg }}>
-      {/* Top Header */}
-      <View 
-        style={{ borderBottomColor: themeStyles.cardBorder, borderBottomWidth: 1 }}
-        className="px-5 py-4 flex-row items-center justify-between"
-      >
-        <View className="flex-row items-center">
-          <View>
-            <Text style={{ color: themeStyles.primaryText }} className="font-normal text-base">
-              Quick Verification
-            </Text>
-          </View>
-        </View>
-        <TouchableOpacity onPress={() => navigation.navigate('Login')}>
-          <Ionicons name="log-out-outline" size={22} color={themeStyles.subText} />
-        </TouchableOpacity>
-      </View>
+      {/* Aligned onboarding header: step progress */}
+      <OnboardingHeader
+        step={3}
+        title="Verification & documents"
+        subtitle="Upload your credentials"
+      />
 
-      <ScrollView className="flex-1 px-5 pt-6 pb-12" showsVerticalScrollIndicator={false}>
-        {/* Fast Signup Notice Card (No drop-off) */}
-        <View 
-          style={{ 
+      <ScrollView className="flex-1 px-5 pt-5 pb-12" showsVerticalScrollIndicator={false}>
+        {/* Summary Notice */}
+        <View
+          style={{
             backgroundColor: isDark ? '#121927' : '#ecfdf5',
             borderColor: isDark ? '#00e588' : '#a7f3d0',
-            borderWidth: 1
+            borderWidth: 1,
           }}
-          className="rounded-3xl p-5 mb-5 shadow-sm"
+          className="rounded-2xl p-4 mb-4"
         >
           <View className="flex-row items-center mb-1">
-            <Ionicons name="flash" size={18} color="#00e588" style={{ marginRight: 6 }} />
-            <Text style={{ color: themeStyles.primaryText }} className="font-black text-base">
-              Fast 2-Minute Onboarding
+            <Ionicons name="shield-checkmark" size={18} color="#00e588" style={{ marginRight: 6 }} />
+            <Text style={{ color: themeStyles.primaryText }} className="font-bold text-sm">
+              Document Upload
             </Text>
           </View>
-          <Text style={{ color: themeStyles.subText }} className="text-xs leading-relaxed">
-            Snap your Driver's Licence and ID to activate your account. You can begin driving immediately without lengthy paperwork upfront.
+          <Text style={{ color: themeStyles.subText }} className="text-xs">
+            Upload your Driver's Licence and ID now — required documents must be uploaded before your application is submitted for review.
           </Text>
-
-          {isWithCar ? (
-            <View 
-              style={{
-                backgroundColor: isDark ? 'rgba(15, 23, 42, 0.6)' : 'rgba(255, 255, 255, 0.8)',
-                borderColor: isDark ? '#1e293b' : '#cbd5e1',
-                borderWidth: 1
-              }}
-              className="rounded-2xl p-3 mt-3 flex-row items-center"
-            >
-              <Ionicons name="car-sport-outline" size={18} color={themeStyles.brandGreen} style={{ marginRight: 8 }} />
-              <Text style={{ color: themeStyles.subText }} className="text-[11px] flex-1 leading-tight">
-                <Text style={{ color: themeStyles.primaryText }} className="font-bold">Vehicle Photos Notice:</Text> You can upload your car pictures anytime later from your <Text style={{ color: themeStyles.brandGreen }} className="font-bold">Profile → Vehicle & Rates</Text> section so you don't delay your registration!
-              </Text>
-            </View>
-          ) : (
-            <View 
-              style={{
-                backgroundColor: isDark ? 'rgba(15, 23, 42, 0.6)' : 'rgba(255, 255, 255, 0.8)',
-                borderColor: isDark ? '#1e293b' : '#cbd5e1',
-                borderWidth: 1
-              }}
-              className="rounded-2xl p-3 mt-3 flex-row items-center"
-            >
-              <Ionicons name="information-circle-outline" size={18} color={themeStyles.brandGreen} style={{ marginRight: 8 }} />
-              <Text style={{ color: themeStyles.subText }} className="text-[11px] flex-1 leading-tight">
-                <Text style={{ color: themeStyles.primaryText }} className="font-bold">Fleet Placement Note:</Text> Guarantor verification will only be required later from your profile when you are matched with an employer's car.
-              </Text>
-            </View>
-          )}
         </View>
 
-        {/* Registered Vehicle Profile Summary (If with_car) */}
-        {isWithCar && vehicleDetails && (
-          <View 
-            style={{ 
-              backgroundColor: themeStyles.cardBg, 
-              borderColor: themeStyles.cardBorder, 
-              borderWidth: 1 
+        {/* Quality Standard Notice for With-Car Drivers */}
+        {isWithCar && (
+          <View
+            style={{
+              backgroundColor: isDark ? 'rgba(16, 185, 129, 0.08)' : '#f0fdf4',
+              borderColor: isDark ? 'rgba(16, 185, 129, 0.25)' : '#bbf7d0',
+              borderWidth: 1,
+              borderRadius: 16,
+              padding: 14,
+              marginBottom: 16,
             }}
-            className="rounded-3xl p-4 mb-5 shadow-sm"
           >
-            <View className="flex-row items-center justify-between mb-2">
-              <View className="flex-row items-center">
-                <Ionicons name="car-sport" size={18} color={themeStyles.brandGreen} style={{ marginRight: 6 }} />
-                <Text style={{ color: themeStyles.primaryText }} className="font-normal text-xs uppercase">
-                  Vehicle Registered
-                </Text>
-              </View>
-              <View 
-                style={{
-                  backgroundColor: vehicleDetails.isArmored ? 'rgba(239, 68, 68, 0.15)' : vehicleDetails.vehicleTier === 'luxury' ? 'rgba(245, 158, 11, 0.15)' : vehicleDetails.vehicleTier === 'executive' ? 'rgba(59, 130, 246, 0.15)' : 'rgba(16, 185, 129, 0.15)',
-                  borderColor: vehicleDetails.isArmored ? '#ef4444' : vehicleDetails.vehicleTier === 'luxury' ? '#f59e0b' : vehicleDetails.vehicleTier === 'executive' ? '#3b82f6' : '#10b981',
-                  borderWidth: 1,
-                  paddingHorizontal: 8,
-                  paddingVertical: 3,
-                  borderRadius: 8
-                }}
-              >
-                <Text style={{ color: vehicleDetails.isArmored ? '#ef4444' : vehicleDetails.vehicleTier === 'luxury' ? '#f59e0b' : vehicleDetails.vehicleTier === 'executive' ? '#3b82f6' : '#10b981', fontSize: 10, fontWeight: 'normal' }}>
-                  {vehicleDetails.isArmored ? '🛡️ ARMORED VIP' : vehicleDetails.vehicleTier === 'luxury' ? '🌟 VIP LUXURY' : vehicleDetails.vehicleTier === 'executive' ? '👔 EXECUTIVE' : '🚗 STANDARD'}
-                </Text>
-              </View>
-            </View>
-
-            <Text style={{ color: themeStyles.primaryText }} className="text-base font-normal mb-1">
-              {[vehicleDetails.make, vehicleDetails.model, vehicleDetails.year].filter(Boolean).join(' ')}
-            </Text>
-
-            <View className="flex-row items-center justify-between mt-2 pt-2 border-t border-slate-700/20">
-              <Text style={{ color: themeStyles.subText }} className="text-xs font-normal">
-                Color: <Text style={{ color: themeStyles.primaryText }} className="font-normal">{vehicleDetails.colour || 'Silver'}</Text>
+            <View className="flex-row items-center mb-1.5">
+              <Ionicons name="sparkles" size={16} color="#10b981" style={{ marginRight: 6 }} />
+              <Text style={{ color: isDark ? '#34d399' : '#047857', fontSize: 13, fontWeight: '700' }}>
+                Vehicle Quality Assurance
               </Text>
-              <View 
-                style={{
-                  backgroundColor: isDark ? '#1e293b' : '#e2e8f0',
-                  paddingHorizontal: 8,
-                  paddingVertical: 2,
-                  borderRadius: 6
-                }}
-              >
-                <Text style={{ color: themeStyles.brandGreen }} className="text-xs font-mono font-normal">
-                  {vehicleDetails.plateNumber || 'REGISTRATION'}
-                </Text>
-              </View>
             </View>
+            <Text style={{ color: themeStyles.subText, fontSize: 11.5, lineHeight: 17 }}>
+              We maintain high vehicle standards for all on-demand trips. Please upload clear photos of your car's exterior and interior. If your vehicle does not meet on-demand standards, your application is automatically approved as a <Text style={{ fontWeight: '700', color: themeStyles.primaryText }}>Professional Driver for Hire</Text> so you can start taking private driving gigs immediately!
+            </Text>
           </View>
         )}
 
         {/* Progress Card */}
-        <View 
+        <View
           style={{ backgroundColor: themeStyles.cardBg, borderColor: themeStyles.cardBorder, borderWidth: 1 }}
-          className="rounded-3xl p-4 mb-5 shadow-sm"
+          className="rounded-2xl p-4 mb-4"
         >
-          <View className="flex-row items-end justify-between mb-2">
+          <View className="flex-row items-center justify-between mb-2">
             <Text style={{ color: themeStyles.primaryText }} className="font-bold text-xs uppercase">
-              Upload Checklist
+              Checklist
             </Text>
             <Text style={{ color: themeStyles.brandGreen }} className="font-bold text-xs">
-              {uploadedCount}/{totalDocs} Completed
+              {uploadedCount}/{totalDocs} Uploaded
             </Text>
           </View>
-
-          {/* Progress Bar */}
-          <View 
-            style={{ backgroundColor: themeStyles.itemBg, borderColor: themeStyles.cardBorder }} 
-            className="h-2 rounded-full mb-1 overflow-hidden border"
+          <View
+            style={{ backgroundColor: themeStyles.itemBg, borderColor: themeStyles.cardBorder }}
+            className="h-2 rounded-full overflow-hidden border"
           >
-            <View 
-              style={{ width: `${progressPercent}%`, backgroundColor: themeStyles.brandGreen }} 
-              className="h-full rounded-full" 
+            <View
+              style={{ width: `${progressPercent}%`, backgroundColor: themeStyles.brandGreen }}
+              className="h-full rounded-full"
             />
           </View>
         </View>
 
-        {/* Required Documents List */}
-        <View className="space-y-3 mb-8">
-          {requiredDocs.map((doc, index) => {
+        {/* Documents List */}
+        <View className="mb-6">
+          {requiredDocs.map((doc) => {
             const isUploaded = !!uploadedDocs[doc.id];
-            
+            const isUploading = uploadingDocId === doc.id;
             return (
-              <View 
-                key={index} 
+              <TouchableOpacity
+                key={doc.id}
+                onPress={() => !isUploading && openUploadModal(doc)}
+                disabled={isUploading}
                 style={{
-                  backgroundColor: isUploaded 
-                    ? (isDark ? 'rgba(0, 229, 136, 0.12)' : 'rgba(5, 150, 105, 0.1)') 
+                  backgroundColor: isUploaded
+                    ? isDark
+                      ? 'rgba(0, 229, 136, 0.12)'
+                      : 'rgba(5, 150, 105, 0.1)'
                     : themeStyles.cardBg,
                   borderColor: isUploaded ? themeStyles.brandGreen : themeStyles.cardBorder,
-                  borderWidth: 1
+                  borderWidth: 1,
                 }}
-                className="flex-row items-center justify-between p-4 rounded-2xl mb-2.5 shadow-sm"
+                className="flex-row items-center justify-between p-4 rounded-2xl mb-2.5"
               >
                 <View className="flex-row items-center flex-1 mr-3">
-                  <View 
+                  <View
                     style={{
-                      backgroundColor: isUploaded ? themeStyles.brandGreen : (isDark ? '#1e293b' : '#e2e8f0')
+                      backgroundColor: isUploaded
+                        ? themeStyles.brandGreen
+                        : isDark
+                        ? '#1e293b'
+                        : '#e2e8f0',
                     }}
                     className="w-10 h-10 rounded-xl items-center justify-center mr-3"
                   >
-                    <Ionicons 
-                      name={isUploaded ? "checkmark-circle" : "document-text-outline"} 
-                      size={20} 
-                      color={isUploaded ? "#090d16" : themeStyles.primaryText} 
-                    />
+                    {isUploading ? (
+                      <ActivityIndicator size="small" color={themeStyles.brandGreen} />
+                    ) : (
+                      <Ionicons
+                        name={isUploaded ? 'checkmark' : 'document-text-outline'}
+                        size={18}
+                        color={isUploaded ? '#090d16' : themeStyles.primaryText}
+                      />
+                    )}
                   </View>
                   <View className="flex-1">
-                    <View className="flex-row items-center">
-                      <Text style={{ color: themeStyles.primaryText }} className="font-bold text-sm">
-                        {doc.title}
-                      </Text>
-                      {doc.required && (
-                        <Text className="text-red-500 font-bold ml-1 text-xs">*</Text>
-                      )}
-                    </View>
-                    <Text style={{ color: themeStyles.subText }} className="text-[10px] mt-0.5" numberOfLines={1}>
-                      {isUploaded ? uploadedDocs[doc.id].name : doc.subtitle}
+                    <Text style={{ color: themeStyles.primaryText }} className="font-semibold text-sm">
+                      {doc.title}
+                      {doc.required ? ' *' : ''}
+                    </Text>
+                    <Text style={{ color: themeStyles.subText }} className="text-xs mt-0.5">
+                      {isUploaded ? 'Uploaded ✓ — pending verification' : doc.subtitle}
                     </Text>
                   </View>
                 </View>
-                
-                <TouchableOpacity 
+
+                <View
                   style={{
-                    backgroundColor: isUploaded ? themeStyles.brandGreen : (isDark ? '#1e293b' : '#e2e8f0'),
-                    borderColor: isUploaded ? themeStyles.brandGreen : themeStyles.cardBorder,
-                    borderWidth: 1
+                    backgroundColor: isUploaded ? 'transparent' : themeStyles.brandGreen,
+                    paddingHorizontal: 12,
+                    paddingVertical: 6,
+                    borderRadius: 10,
                   }}
-                  className="px-4 py-2 rounded-xl"
-                  onPress={() => openUploadModal(doc)}
                 >
-                  <Text style={{ color: isUploaded ? '#090d16' : themeStyles.primaryText }} className="font-bold text-xs uppercase">
-                    {isUploaded ? 'Edit' : 'Upload'}
+                  <Text
+                    style={{
+                      color: isUploaded ? themeStyles.brandGreen : isDark ? '#090d16' : '#ffffff',
+                    }}
+                    className="text-xs font-bold"
+                  >
+                    {isUploaded ? 'Change' : 'Upload'}
                   </Text>
-                </TouchableOpacity>
-              </View>
+                </View>
+              </TouchableOpacity>
             );
           })}
         </View>
 
-        {/* Submit Final Application Button */}
-        <TouchableOpacity 
+        {/* Submit Button */}
+        <TouchableOpacity
           style={{ backgroundColor: themeStyles.brandGreen }}
-          className="py-4 rounded-2xl items-center justify-center shadow-lg mb-10"
+          className="py-4 rounded-2xl items-center justify-center mb-3"
           onPress={handleFinalSubmit}
           disabled={submitting}
         >
           {submitting ? (
-            <ActivityIndicator color="#090d16" />
+            <ActivityIndicator color={isDark ? '#090d16' : '#ffffff'} />
           ) : (
-            <Text className="text-slate-950 font-black text-sm uppercase tracking-wider">
-              Complete Sign-Up & Activate Account
+            <Text
+              style={{ color: isDark ? '#090d16' : '#ffffff' , letterSpacing: 0.7 }}
+              className="font-bold text-sm uppercase"
+            >
+              Submit Application
             </Text>
           )}
         </TouchableOpacity>
+
+        {/* Complete Later Option */}
+        <TouchableOpacity
+          style={{
+            borderColor: themeStyles.cardBorder,
+            borderWidth: 1,
+            backgroundColor: themeStyles.cardBg,
+          }}
+          className="py-3.5 rounded-2xl items-center justify-center mb-10"
+          onPress={async () => {
+            const currentUser = await authService.getUser().catch(() => null);
+            if (route.params?.onLogin && (currentUser || registeredUser?.id)) {
+              route.params.onLogin(currentUser || registeredUser);
+            } else {
+              navigation.navigate('Login');
+            }
+          }}
+        >
+          <Text style={{ color: themeStyles.subText , letterSpacing: 0.6 }} className="font-semibold text-xs uppercase">
+            I'll Upload Later • Go to Dashboard
+          </Text>
+        </TouchableOpacity>
       </ScrollView>
 
-      {/* Upload Choice Modal */}
+      {/* Upload Modal */}
       <Modal
-        animationType="fade"
+        animationType="slide"
         transparent={true}
         visible={modalVisible}
-        onRequestClose={() => !isScanning && setModalVisible(false)}
+        onRequestClose={() => setModalVisible(false)}
       >
-        <View className="flex-1 justify-center items-center bg-black/70 px-5">
-          <View 
-            style={{
-              backgroundColor: themeStyles.cardBg,
-              borderColor: themeStyles.cardBorder,
-              borderWidth: 1
-            }}
-            className="rounded-3xl w-full p-6 shadow-2xl"
+        <View className="flex-1 justify-end bg-black/70 px-4 pb-8">
+          <View
+            style={{ backgroundColor: themeStyles.cardBg, borderColor: themeStyles.cardBorder, borderWidth: 1 }}
+            className="rounded-3xl p-6"
           >
-            {isScanning ? (
-              <View className="items-center py-6">
-                <Ionicons name="scan-outline" size={56} color={themeStyles.brandGreen} className="mb-3" />
-                <Text style={{ color: themeStyles.primaryText }} className="text-lg font-black mb-1">
-                  AI OCR Scanner Active
-                </Text>
-                <Text style={{ color: themeStyles.subText }} className="text-xs text-center mb-5">
-                  Scanning credentials and auto-extracting metadata for {activeDoc?.title}...
-                </Text>
-                <ActivityIndicator color={themeStyles.brandGreen} />
-              </View>
-            ) : (
-              <>
-                <View className="flex-row justify-between items-center mb-5">
-                  <View>
-                    <Text style={{ color: themeStyles.primaryText }} className="text-lg font-black">
-                      Upload Document
-                    </Text>
-                    <Text style={{ color: themeStyles.subText }} className="text-xs">
-                      {activeDoc?.title}
-                    </Text>
-                  </View>
-                  <TouchableOpacity onPress={() => setModalVisible(false)}>
-                    <Ionicons name="close" size={24} color={themeStyles.subText} />
-                  </TouchableOpacity>
-                </View>
-                
-                {/* AI OCR Scanner Button */}
-                <TouchableOpacity 
-                  style={{
-                    backgroundColor: isDark ? 'rgba(0, 229, 136, 0.15)' : 'rgba(5, 150, 105, 0.12)',
-                    borderColor: themeStyles.brandGreen,
-                    borderWidth: 1
-                  }}
-                  className="rounded-2xl p-4 mb-3 flex-row items-center"
-                  onPress={handleAIOCRScan}
-                >
-                  <View 
-                    style={{ backgroundColor: themeStyles.brandGreen }} 
-                    className="w-11 h-11 rounded-xl items-center justify-center mr-3"
-                  >
-                    <Ionicons name="scan" size={22} color="#090d16" />
-                  </View>
-                  <View className="flex-1">
-                    <View className="flex-row items-center">
-                      <Text style={{ color: themeStyles.brandGreen }} className="font-black text-sm">
-                        AI OCR Live Camera
-                      </Text>
-                      <View className="bg-amber-400 px-1.5 py-0.5 rounded ml-2">
-                        <Text className="text-[9px] font-black text-slate-950">INSTANT</Text>
-                      </View>
-                    </View>
-                    <Text style={{ color: themeStyles.subText }} className="text-[11px] mt-0.5">
-                      Snap a quick picture of your licence or ID
-                    </Text>
-                  </View>
-                </TouchableOpacity>
+            <View className="flex-row justify-between items-center mb-4">
+              <Text style={{ color: themeStyles.primaryText }} className="font-bold text-base">
+                {activeDoc?.title}
+              </Text>
+              <TouchableOpacity onPress={() => setModalVisible(false)}>
+                <Ionicons name="close-circle" size={24} color={themeStyles.subText} />
+              </TouchableOpacity>
+            </View>
 
-                {/* Manual File Pick */}
-                <TouchableOpacity 
+            {activeDoc?.requiresExpiry !== false ? (
+              <>
+                <Text style={{ color: themeStyles.subText }} className="text-xs mb-1.5 font-semibold uppercase">
+                  Expiry Date (YYYY-MM-DD) *
+                </Text>
+                <TextInput
+                  value={expiryDate}
+                  onChangeText={setExpiryDate}
+                  placeholder="e.g. 2028-05-31"
+                  placeholderTextColor={themeStyles.subText}
+                  keyboardType="numbers-and-punctuation"
+                  maxLength={10}
                   style={{
                     backgroundColor: themeStyles.itemBg,
                     borderColor: themeStyles.itemBorder,
-                    borderWidth: 1
+                    color: themeStyles.primaryText,
+                    borderWidth: 1,
                   }}
-                  className="rounded-2xl p-4 flex-row items-center"
-                  onPress={handleManualUpload}
-                >
-                  <View 
-                    style={{ backgroundColor: isDark ? '#1e293b' : '#e2e8f0' }} 
-                    className="w-11 h-11 rounded-xl items-center justify-center mr-3"
-                  >
-                    <Ionicons name="folder-open" size={20} color={themeStyles.primaryText} />
-                  </View>
-                  <View className="flex-1">
-                    <Text style={{ color: themeStyles.primaryText }} className="font-bold text-sm">
-                      Choose from Gallery / Files
-                    </Text>
-                    <Text style={{ color: themeStyles.subText }} className="text-[11px] mt-0.5">
-                      Select saved image or PDF from phone
-                    </Text>
-                  </View>
-                </TouchableOpacity>
+                  className="rounded-2xl px-4 py-3 text-sm mb-4"
+                />
               </>
+            ) : (
+              <View
+                style={{
+                  backgroundColor: isDark ? 'rgba(16, 185, 129, 0.12)' : '#ecfdf5',
+                  borderColor: isDark ? 'rgba(16, 185, 129, 0.25)' : '#a7f3d0',
+                  borderWidth: 1,
+                  borderRadius: 14,
+                  padding: 12,
+                  marginBottom: 16,
+                }}
+              >
+                <Text style={{ color: isDark ? '#34d399' : '#047857', fontSize: 12, fontWeight: '600', lineHeight: 17 }}>
+                  📸 Please capture or select a clear, well-lit photo showing standard condition.
+                </Text>
+              </View>
             )}
+
+            <TouchableOpacity
+              style={{ backgroundColor: themeStyles.brandGreen }}
+              className="py-3.5 rounded-xl flex-row items-center justify-center mb-3"
+              onPress={() => handlePick(true)}
+            >
+              <Ionicons name="camera-outline" size={18} color="#090d16" style={{ marginRight: 8 }} />
+              <Text className="text-[#090d16] font-bold text-sm">Snap Photo</Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={{ borderColor: themeStyles.cardBorder, borderWidth: 1 }}
+              className="py-3.5 rounded-xl flex-row items-center justify-center"
+              onPress={() => handlePick(false)}
+            >
+              <Ionicons name="folder-open-outline" size={18} color={themeStyles.primaryText} style={{ marginRight: 8 }} />
+              <Text style={{ color: themeStyles.primaryText }} className="font-semibold text-sm">
+                Choose File from Phone
+              </Text>
+            </TouchableOpacity>
           </View>
         </View>
       </Modal>

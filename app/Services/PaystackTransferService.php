@@ -38,12 +38,8 @@ class PaystackTransferService
     {
         try {
             if (empty($this->secretKey)) {
-                Log::info("Paystack secret key is unconfigured. Returning sandbox verified account for {$accountNumber}");
-                return [
-                    'account_number' => $accountNumber,
-                    'account_name' => 'VERIFIED PARTNER HOLDER',
-                    'bank_id' => $bankCode
-                ];
+                Log::warning('Paystack secret key is unconfigured; bank account resolution unavailable.');
+                return null;
             }
 
             $response = Http::withToken($this->secretKey)
@@ -144,6 +140,90 @@ class PaystackTransferService
                 'success' => false,
                 'message' => 'Connection to payment gateway failed'
             ];
+        }
+    }
+
+    /**
+     * Find or create a Paystack customer for the given user.
+     *
+     * @return string|null customer_code e.g. "CUS_xxxxx"
+     */
+    public function ensureCustomer($user)
+    {
+        try {
+            if (empty($this->secretKey) || empty($user->email)) {
+                return null;
+            }
+
+            $existing = Http::withToken($this->secretKey)
+                ->timeout(12)
+                ->get($this->baseUrl . '/customer', ['email' => $user->email]);
+
+            if ($existing->successful()) {
+                $found = $existing->json()['data'][0]['customer_code'] ?? null;
+                if ($found) {
+                    return $found;
+                }
+            }
+
+            $nameParts = preg_split('/\s+/', trim($user->name ?? ''), 2);
+            $create = Http::withToken($this->secretKey)
+                ->timeout(12)
+                ->post($this->baseUrl . '/customer', [
+                    'email' => $user->email,
+                    'first_name' => $nameParts[0] ?? 'OgaDriver',
+                    'last_name' => $nameParts[1] ?? 'User',
+                    'phone' => $user->phone,
+                ]);
+
+            if ($create->successful()) {
+                return $create->json()['data']['customer_code'] ?? null;
+            }
+
+            Log::warning('Paystack Customer Create Failed', ['response' => $create->json()]);
+            return null;
+        } catch (\Exception $e) {
+            Log::error('Paystack Ensure Customer Exception', ['error' => $e->getMessage()]);
+            return null;
+        }
+    }
+
+    /**
+     * Assign a Dedicated Virtual Account (NGN) to a Paystack customer so the
+     * user gets a personal account number for wallet top-ups.
+     *
+     * @return array|null {account_number, bank_name, account_name}
+     */
+    public function assignDedicatedAccount($customerCode)
+    {
+        try {
+            if (empty($this->secretKey) || empty($customerCode)) {
+                return null;
+            }
+
+            $response = Http::withToken($this->secretKey)
+                ->timeout(20)
+                ->post($this->baseUrl . '/dedicated_account', [
+                    'customer' => $customerCode,
+                    'preferred_bank' => 'wema-bank',
+                ]);
+
+            if ($response->successful()) {
+                $data = $response->json()['data'] ?? null;
+                if ($data && !empty($data['account_number'])) {
+                    return [
+                        'account_number' => $data['account_number'],
+                        'bank_name' => $data['bank']['name'] ?? 'Wema Bank',
+                        'account_name' => $data['account_name'] ?? '',
+                    ];
+                }
+            }
+
+            Log::warning('Paystack DVA Assignment Unsuccessful', ['response' => $response->json()]);
+            return null;
+        } catch (\Exception $e) {
+            Log::error('Paystack DVA Assignment Exception', ['error' => $e->getMessage()]);
+            return null;
         }
     }
 }

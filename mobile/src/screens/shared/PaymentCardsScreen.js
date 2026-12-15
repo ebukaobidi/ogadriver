@@ -47,13 +47,13 @@ const DEFAULT_BANKS = [
   { code: '232', name: 'Sterling Bank' },
 ];
 
-export default function PaymentCardsScreen({ navigation }) {
+export default function PaymentCardsScreen({ navigation, route }) {
   const { isDark } = useTheme();
   const insets = useSafeAreaInsets();
   const { country: globalCountry } = useCountry();
 
   // Active Sub-Tab: 'cards' | 'banks'
-  const [activeTab, setActiveTab] = useState('banks');
+  const [activeTab, setActiveTab] = useState(route?.params?.activeTab || 'banks');
 
   // Saved Cards & Saved Banks
   const [cards, setCards] = useState([]);

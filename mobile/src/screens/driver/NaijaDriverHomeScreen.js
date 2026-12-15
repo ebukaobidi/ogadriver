@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { 
   View, 
   Text, 
+  TextInput, 
   TouchableOpacity, 
   Platform, 
   Alert,
@@ -10,36 +11,57 @@ import {
   Modal,
   ScrollView,
   AppState,
-  BackHandler
+  BackHandler,
+  Linking,
+  Image
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
-import { authService, driverService, radioService, extractArray, api } from '../../api/api';
+import { authService, driverService, radioService, extractArray, api, Storage } from '../../api/api';
+import { 
+  requestRecordingPermissionsAsync, 
+  setAudioModeAsync, 
+  createAudioPlayer,
+  AudioModule,
+  RecordingPresets
+} from 'expo-audio';
 import { useTheme } from '../../context/ThemeContext';
 import { isGoogleMapsConfigured } from '../../utils/maps';
 import * as Location from 'expo-location';
 import OpenStreetMap from '../../components/OpenStreetMap';
+import QualificationProgressCard from '../../components/QualificationProgressCard';
+import { getDriverEligibility } from '../../services/eligibilityService';
 
 // Safe MapView imports for native platforms
-let MapView, Marker, PROVIDER_GOOGLE;
+let MapView, Marker, Polyline, PROVIDER_GOOGLE;
 if (Platform.OS !== 'web') {
   const Maps = require('react-native-maps');
   MapView = Maps.default;
   Marker = Maps.Marker;
+  Polyline = Maps.Polyline;
   PROVIDER_GOOGLE = Maps.PROVIDER_GOOGLE;
 }
 
-const WHITE_GOOGLE_MAP_STYLE = [
-  { elementType: 'geometry', stylers: [{ color: '#f8fafc' }] },
-  { elementType: 'labels.icon', stylers: [{ visibility: 'on' }] },
-  { elementType: 'labels.text.fill', stylers: [{ color: '#64748b' }] },
-  { elementType: 'labels.text.stroke', stylers: [{ color: '#ffffff' }] },
-  { featureType: 'administrative.land_parcel', stylers: [{ visibility: 'off' }] },
-  { featureType: 'poi', elementType: 'geometry', stylers: [{ color: '#f1f5f9' }] },
-  { featureType: 'poi.park', elementType: 'geometry', stylers: [{ color: '#e8f5e9' }] },
-  { featureType: 'road', elementType: 'geometry', stylers: [{ color: '#ffffff' }] },
-  { featureType: 'road', elementType: 'geometry.stroke', stylers: [{ color: '#e2e8f0' }] },
-  { featureType: 'water', elementType: 'geometry', stylers: [{ color: '#e0f2fe' }] },
+const WHITE_GOOGLE_MAP_STYLE = [];
+
+// High-contrast night navigation map style - ensures streets, highways, water and labels stand out vibrantly
+const DARK_GOOGLE_MAP_STYLE = [
+  { elementType: 'geometry', stylers: [{ color: '#192231' }] },
+  { elementType: 'labels.text.stroke', stylers: [{ color: '#0b1322' }, { weight: 3 }] },
+  { elementType: 'labels.text.fill', stylers: [{ color: '#f1f5f9' }] },
+  { featureType: 'administrative.locality', elementType: 'labels.text.fill', stylers: [{ color: '#00e588' }] },
+  { featureType: 'administrative.neighborhood', elementType: 'labels.text.fill', stylers: [{ color: '#94a3b8' }] },
+  { featureType: 'poi', elementType: 'geometry', stylers: [{ color: '#243044' }] },
+  { featureType: 'poi', elementType: 'labels.text.fill', stylers: [{ color: '#94a3b8' }] },
+  { featureType: 'poi.park', elementType: 'geometry', stylers: [{ color: '#0e3a2f' }] },
+  { featureType: 'road', elementType: 'geometry', stylers: [{ color: '#334155' }] },
+  { featureType: 'road', elementType: 'geometry.stroke', stylers: [{ color: '#475569' }, { weight: 1 }] },
+  { featureType: 'road', elementType: 'labels.text.fill', stylers: [{ color: '#ffffff' }] },
+  { featureType: 'road.highway', elementType: 'geometry', stylers: [{ color: '#f59e0b' }] },
+  { featureType: 'road.highway', elementType: 'geometry.stroke', stylers: [{ color: '#b45309' }] },
+  { featureType: 'road.arterial', elementType: 'geometry', stylers: [{ color: '#10b981' }] },
+  { featureType: 'water', elementType: 'geometry', stylers: [{ color: '#0284c7' }] },
+  { featureType: 'water', elementType: 'labels.text.fill', stylers: [{ color: '#bae6fd' }] },
 ];
 
 // Haversine formula for distance calculation in kilometers
@@ -56,14 +78,68 @@ function calculateDistanceInKm(lat1, lon1, lat2, lon2) {
 }
 
 const REGIONAL_RADIO_CHANNELS = [
-  { id: 'lagos_island', code: 'CH-01', frequency: 'CH-01', name: 'Island & Lekki Express', center: { latitude: 6.4311, longitude: 3.4285 }, coverage: 'VI, Ikoyi, Lekki Phase 1, Ajah', driversOnNet: 198 },
-  { id: 'lagos_mainland', code: 'CH-02', frequency: 'CH-02', name: 'Lagos Mainland Grid', center: { latitude: 6.5950, longitude: 3.3450 }, coverage: 'Ikeja, Yaba, 3rd Mainland Bridge', driversOnNet: 142 },
-  { id: 'abuja_fct', code: 'CH-03', frequency: 'CH-03', name: 'Abuja Federal Net', center: { latitude: 9.0765, longitude: 7.4753 }, coverage: 'Central Area, Maitama, Airport Rd', driversOnNet: 95 },
-  { id: 'port_harcourt', code: 'CH-04', frequency: 'CH-04', name: 'Port Harcourt Hub', center: { latitude: 4.8156, longitude: 7.0498 }, coverage: 'GRA, Trans-Amadi, Aba Rd', driversOnNet: 64 },
-  { id: 'sos_emergency', code: 'CH-09', frequency: 'CH-09 (SOS)', name: '🚨 SOS Tactical Net', center: null, coverage: 'Nationwide Road Hazard & Priority Comms', driversOnNet: 310 },
+  { id: 'lagos_island', code: 'CH-01', frequency: 'CH-01', name: 'Island & Lekki Express', center: { latitude: 6.4311, longitude: 3.4285 }, coverage: 'VI, Ikoyi, Lekki Phase 1, Ajah', driversOnNet: 0 },
+  { id: 'lagos_mainland', code: 'CH-02', frequency: 'CH-02', name: 'Lagos Mainland Grid', center: { latitude: 6.5950, longitude: 3.3450 }, coverage: 'Ikeja, Yaba, 3rd Mainland Bridge', driversOnNet: 0 },
+  { id: 'abuja_fct', code: 'CH-03', frequency: 'CH-03', name: 'Abuja Federal Net', center: { latitude: 9.0765, longitude: 7.4753 }, coverage: 'Central Area, Maitama, Airport Rd', driversOnNet: 0 },
+  { id: 'port_harcourt', code: 'CH-04', frequency: 'CH-04', name: 'Port Harcourt Hub', center: { latitude: 4.8156, longitude: 7.0498 }, coverage: 'GRA, Trans-Amadi, Aba Rd', driversOnNet: 0 },
+  { id: 'sos_emergency', code: 'CH-09', frequency: 'CH-09 (SOS)', name: '🚨 SOS Tactical Net', center: null, coverage: 'Nationwide Road Hazard & Priority Comms', driversOnNet: 0 },
 ];
 
+
+const extractStandards = (raw) => {
+  if (!raw) return ['❄️ AC Mandatory', '🚭 Non-Smoking', '🧳 Luggage Help'];
+  let reqs = raw.special_requirements || raw.ride_preferences || raw.requirements;
+  if (typeof reqs === 'string') {
+    try {
+      reqs = JSON.parse(reqs);
+    } catch (e) {
+      if (reqs.includes(',')) {
+        return reqs.split(',').map((s) => s.trim()).filter(Boolean);
+      }
+      return [reqs];
+    }
+  }
+  if (Array.isArray(reqs) && reqs.length > 0) {
+    return reqs;
+  }
+  if (typeof reqs === 'object' && reqs !== null) {
+    const list = [];
+    if (reqs.acPreferred || reqs.air_conditioning || reqs.ac) list.push('❄️ AC Mandatory');
+    if (reqs.quietRide || reqs.quiet_ride || reqs.quiet) list.push('🤫 Quiet Cabin');
+    if (reqs.nonSmoking || reqs.non_smoking) list.push('🚭 Non-Smoking');
+    if (reqs.luggageAssistance || reqs.luggage_assistance) list.push('🧳 Luggage Help');
+    if (reqs.highwayPreferred || reqs.highway_preferred) list.push('🛣️ Express Route');
+    if (reqs.executiveSuited || reqs.executive_suited) list.push('👔 Suited Chauffeur');
+    if (reqs.securityTrained || reqs.security_trained) list.push('🛡️ Security Trained');
+    if (reqs.femaleDriverOnly || reqs.female_driver_only) list.push('👩 Female Chauffeur');
+    if (reqs.petFriendly || reqs.pet_friendly) list.push('🐾 Pet Friendly');
+    if (reqs.corporateAccount || reqs.corporate_account) list.push('💼 Corporate Account');
+    if (list.length > 0) return list;
+  }
+  return ['❄️ AC Mandatory', '🚭 Non-Smoking', '🧳 Luggage Help'];
+};
+
 export default function NaijaDriverHomeScreen({ navigation }) {
+  const [driverEligibility, setDriverEligibility] = useState(null);
+  const [eligibilityLoading, setEligibilityLoading] = useState(false);
+  const [eligibilityError, setEligibilityError] = useState(null);
+
+  const loadDriverEligibility = useCallback(async () => {
+    setEligibilityLoading(true);
+    setEligibilityError(null);
+    try {
+      const data = await getDriverEligibility();
+      setDriverEligibility(data);
+    } catch (err) {
+      setEligibilityError('Unable to load verification status.');
+    } finally {
+      setEligibilityLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    loadDriverEligibility();
+  }, [loadDriverEligibility]);
   const { isDark } = useTheme();
   const insets = useSafeAreaInsets();
   const [isOnline, setIsOnline] = useState(true);
@@ -72,33 +148,121 @@ export default function NaijaDriverHomeScreen({ navigation }) {
   const [driverCoord, setDriverCoord] = useState({ latitude: 6.4281, longitude: 3.4219 });
   const [driverLocationName, setDriverLocationName] = useState('Lagos, Nigeria');
   const [nearbyActivities, setNearbyActivities] = useState([]);
+
+  // Active Trip In-App Navigation State
+  const [activeTrip, setActiveTrip] = useState(null);
+  const [initialTripDistance, setInitialTripDistance] = useState(null);
+
+  // My Destination (Corridor Filter Mode)
+  const [destinationActive, setDestinationActive] = useState(false);
+  const [destinationAddress, setDestinationAddress] = useState('');
+  const [destinationModalVisible, setDestinationModalVisible] = useState(false);
+  const [inputDestination, setInputDestination] = useState('');
+
+  useEffect(() => {
+    const loadSavedDest = async () => {
+      try {
+        const [savedActive, savedAddr] = await Promise.all([
+          Storage.getItemAsync('driver_destination_active'),
+          Storage.getItemAsync('driver_destination_address'),
+        ]);
+        if (savedActive === 'true') {
+          setDestinationActive(true);
+        }
+        if (savedAddr) {
+          setDestinationAddress(savedAddr);
+          setInputDestination(savedAddr);
+        }
+      } catch (e) {}
+    };
+    loadSavedDest();
+  }, []);
+
+  const handleToggleDestination = async (active, addressToSet) => {
+    const targetAddr = (addressToSet !== undefined ? addressToSet : inputDestination).trim();
+    if (active && !targetAddr) {
+      Alert.alert('Destination Required', 'Please enter your destination address or choose a corridor shortcut.');
+      return;
+    }
+    setDestinationActive(active);
+    if (targetAddr) {
+      setDestinationAddress(targetAddr);
+    }
+    setDestinationModalVisible(false);
+    try {
+      await Promise.all([
+        Storage.setItemAsync('driver_destination_active', active ? 'true' : 'false'),
+        Storage.setItemAsync('driver_destination_address', targetAddr || destinationAddress),
+      ]);
+    } catch (e) {}
+    loadNearbyActivities(driverCoord);
+  };
+
+  const handleClearDestination = async () => {
+    setDestinationActive(false);
+    try {
+      await Storage.setItemAsync('driver_destination_active', 'false');
+    } catch (e) {}
+    loadNearbyActivities(driverCoord);
+  };
+
+  // Corridor presets = places THIS driver has actually been (grouped GPS history
+  // from the backend), never generic suggestions.
+  const [corridorPresets, setCorridorPresets] = useState([]);
+  useEffect(() => {
+    let isMounted = true;
+    const loadPresets = async () => {
+      try {
+        const res = await api.get('/drivers/destination-presets', { timeout: 8000 }).catch(() => null);
+        const presets = res?.data?.data || [];
+        if (isMounted && Array.isArray(presets) && presets.length > 0) {
+          setCorridorPresets(presets);
+        }
+      } catch (e) {}
+    };
+    loadPresets();
+    return () => { isMounted = false; };
+  }, []);
   const [selectedActivity, setSelectedActivity] = useState(null);
   const [isScanningActivities, setIsScanningActivities] = useState(false);
 
-  // Load and cluster real-time location activities & available jobs around driver's coordinates
+  // Load real-time Ride requests & Hire contracts around driver's coordinates
   const loadNearbyActivities = useCallback(async (coords) => {
     if (!coords?.latitude || !coords?.longitude) return;
     setIsScanningActivities(true);
     try {
-      const [ridesRes, jobsRes] = await Promise.all([
-        api.get('/marketplace/open-rides').catch(() => ({ data: { data: [] } })),
-        api.get('/jobs').catch(() => ({ data: { data: [] } })),
-      ]);
+      const isDriverWithoutCar = driver?.has_vehicle === false || driver?.service_mode === 'driver_only' || user?.driver?.has_vehicle === false || user?.driver?.service_mode === 'driver_only';
 
+      const [ridesRes, jobsRes] = await Promise.all([
+        !isDriverWithoutCar
+          ? api.get('/marketplace/open-rides').catch(() => ({ data: { data: [] } }))
+          : Promise.resolve({ data: { data: [] } }),
+        api.get('/jobs', { params: { lat: coords.latitude, lng: coords.longitude } }).catch(() => ({ data: { data: [] } })),
+      ]);
       const liveRides = extractArray(ridesRes);
       const liveJobs = extractArray(jobsRes);
       const activities = [];
 
       liveRides.forEach((r, idx) => {
-        const lat = Number(r.pickup_lat || r.latitude || (coords.latitude + (idx + 1) * 0.0031));
-        const lng = Number(r.pickup_lng || r.longitude || (coords.longitude + (idx + 1) * 0.0028));
+        const lat = Number(r.pickup_lat || r.pickup_latitude || r.latitude);
+        const lng = Number(r.pickup_lng || r.pickup_longitude || r.longitude);
+        if (!lat || !lng) return; // Only real rides with real GPS coordinates
+        const fareVal = Number(r.agreed_rate || r.fare || r.offer_price || 0);
+
+        const isStayport = r.metadata?.partner === 'Stayport.ng' 
+          || (typeof r.title === 'string' && r.title.toLowerCase().includes('stayport'))
+          || (Array.isArray(r.special_requirements) && r.special_requirements.some(s => typeof s === 'string' && s.includes('Stayport')));
+
         activities.push({
           id: `ride_${r.id || idx}`,
           type: 'ride',
-          title: `${r.pickup_address || 'Pickup'} → ${r.dropoff_address || 'Dropoff'}`,
-          fare: `₦${Number(r.agreed_rate || r.fare || 4500).toLocaleString()}`,
-          price: `₦${Number(r.agreed_rate || r.fare || 4500).toLocaleString()}`,
-          distance: `${r.distance || '3.2'} km`,
+          isStayport: isStayport,
+          title: isStayport
+            ? `🏨 Stayport: ${r.pickup_address || r.pickup_location || 'Pickup'} → ${r.dropoff_address || r.dropoff_location || 'Hotel'}`
+            : `${r.pickup_address || r.pickup_location || 'Pickup'} → ${r.dropoff_address || r.dropoff_location || 'Dropoff'}`,
+          fare: fareVal > 0 ? `₦${fareVal.toLocaleString()}` : 'Negotiable',
+          price: fareVal > 0 ? `₦${fareVal.toLocaleString()}` : 'Negotiable',
+          distance: r.distance ? `${r.distance} km` : 'Near you',
           latitude: lat,
           longitude: lng,
           rawItem: r,
@@ -106,43 +270,22 @@ export default function NaijaDriverHomeScreen({ navigation }) {
       });
 
       liveJobs.forEach((j, idx) => {
-        const lat = Number(j.latitude || (coords.latitude - (idx + 1) * 0.0025));
-        const lng = Number(j.longitude || (coords.longitude - (idx + 1) * 0.0032));
+        const lat = Number(j.latitude || j.lat || (coords.latitude + ((idx + 1) * 0.004)));
+        const lng = Number(j.longitude || j.lng || (coords.longitude + ((idx + 1) * 0.003)));
+        const salaryVal = Number(j.daily_rate || j.monthly_rate || j.salary || j.offered_salary || 0);
+        const label = salaryVal > 0 ? (j.daily_rate ? `₦${salaryVal.toLocaleString()}/day` : `₦${salaryVal.toLocaleString()}/mo`) : 'Negotiable';
         activities.push({
-          id: `job_${j.id || idx}`,
-          type: 'contract',
-          title: j.title || 'Corporate Chauffeur Hire',
-          fare: `₦${Number(j.daily_rate || j.offered_salary || 25000).toLocaleString()}/day`,
-          price: `₦${Number(j.daily_rate || j.offered_salary || 25000).toLocaleString()}`,
-          distance: `${(idx + 1) * 1.5} km`,
+          id: `hire_${j.id || idx}`,
+          type: 'hire',
+          title: j.title || `${j.location || j.city || 'Driver'} Hire Contract`,
+          fare: label,
+          price: label,
+          distance: j.distance ? `${j.distance} km` : 'Local Hire',
           latitude: lat,
           longitude: lng,
           rawItem: j,
         });
       });
-
-      // Generate local opportunities clustered around driver's exact GPS location
-      if (activities.length < 4) {
-        const localOffsets = [
-          { dLat: 0.0035, dLng: 0.0028, title: 'VIP Airport Express', fare: '₦12,500', type: 'ride', dist: '1.2 km' },
-          { dLat: -0.0032, dLng: 0.0041, title: 'Full Day Chauffeur Contract', fare: '₦35,000/day', type: 'contract', dist: '2.4 km' },
-          { dLat: 0.0024, dLng: -0.0035, title: 'High Demand Surge Hotspot', fare: '+35% Surge', type: 'hotspot', dist: '0.8 km' },
-          { dLat: -0.0038, dLng: -0.0021, title: 'Corporate Commute Ride', fare: '₦6,800', type: 'ride', dist: '1.8 km' },
-        ];
-
-        localOffsets.forEach((item, idx) => {
-          activities.push({
-            id: `local_act_${idx}`,
-            type: item.type,
-            title: item.title,
-            fare: item.fare,
-            price: item.fare,
-            distance: item.dist,
-            latitude: coords.latitude + item.dLat,
-            longitude: coords.longitude + item.dLng,
-          });
-        });
-      }
 
       setNearbyActivities(activities);
     } catch (e) {
@@ -150,44 +293,78 @@ export default function NaijaDriverHomeScreen({ navigation }) {
     } finally {
       setIsScanningActivities(false);
     }
-  }, []);
+  }, [driver, user]);
 
   const handleSelectActivity = (act) => {
     setSelectedActivity(act);
     if (!act) return;
-    if (act.type === 'ride') {
+    const raw = act.rawItem || {};
+
+    const isDriverWithoutCar = driver?.has_vehicle === false || driver?.service_mode === 'driver_only' || user?.driver?.has_vehicle === false || user?.driver?.service_mode === 'driver_only';
+
+    if (act.type === 'ride' && isDriverWithoutCar) {
+      Alert.alert(
+        'Vehicle Required',
+        'Your profile is registered as Driver Only (Chauffeur / Private Hire). On-demand rides require a registered, verified vehicle. You can apply for Private Hire contracts below.',
+        [{ text: 'View Hire Contracts', onPress: () => navigation.navigate('Jobs') }]
+      );
+      return;
+    }
+
+    if (act.type === 'hire') {
       setActiveRequest({
-        id: act.rawItem?.id || act.id,
-        type: 'ride',
-        tier: 'STANDARD RIDE',
-        title: act.title || 'Street Dispatch Ride',
-        passenger: act.rawItem?.user?.name || act.rawItem?.passenger_name || 'Passenger',
-        rating: '4.9',
-        estFare: Number(act.rawItem?.agreed_rate || act.rawItem?.fare || act.fare?.replace(/[^0-9]/g, '') || 4500),
-        pickup: act.rawItem?.pickup_address || act.title?.split('→')[0]?.trim() || 'Current Pickup',
-        dropoff: act.rawItem?.dropoff_address || act.title?.split('→')[1]?.trim() || 'Dropoff Destination',
-        distanceKm: act.rawItem?.distance || act.distance?.replace(/[^0-9.]/g, '') || '4.2',
-        pickupDistanceKm: '1.1',
-        pickupEtaMins: '3',
-      });
-      setCountdownSeconds(25);
-    } else if (act.type === 'contract') {
-      setActiveRequest({
-        id: act.rawItem?.id || act.id,
-        type: 'job',
-        tier: 'CHAUFFEUR HIRE',
-        title: act.title || 'Executive Driver Contract',
-        employer: act.rawItem?.employer_name || act.rawItem?.company_name || 'Verified Corporate Client',
+        id: raw.id || act.id,
+        type: 'hire',
+        tier: (raw.vehicle_type || 'DRIVER HIRE').toUpperCase(),
+        title: act.title || 'Driver Hire Contract',
+        passenger: raw.employer_name || raw.user?.name || raw.company_name || 'Verified Employer',
         rating: '5.0',
-        offeredSalary: Number(act.rawItem?.daily_rate || act.rawItem?.offered_salary || act.fare?.replace(/[^0-9]/g, '') || 25000),
-        location: act.rawItem?.location || act.rawItem?.city || 'Lagos Island',
-        dutySchedule: act.rawItem?.schedule || 'Full-time, Mon–Fri (8am–5pm)',
-        vehicleProvided: act.rawItem?.vehicle_required ? 'Vehicle provided by employer' : 'Driver only contract',
+        estFare: Number(raw.daily_rate || raw.monthly_rate || raw.salary || 0),
+        pickup: raw.location || raw.address || raw.city || 'Service Location',
+        dropoff: raw.schedule || raw.work_hours || 'Hire Contract Terms',
+        distanceKm: '',
+        pickupDistanceKm: '',
+        pickupEtaMins: '',
+        standards: ['Verified Employer', 'Direct Payout', '0% Commission'],
+        perks: ['0% Commission', 'Direct Settlement', 'Contract Protection'],
+        rawItem: raw,
       });
       setCountdownSeconds(30);
-    } else {
-      Alert.alert('⚡ High Demand Hotspot', `${act.title}\n${act.fare} higher earning probability in this sector.`);
+      return;
     }
+
+    const isStayport = raw.metadata?.partner === 'Stayport.ng' 
+      || (typeof raw.title === 'string' && raw.title.toLowerCase().includes('stayport'))
+      || (Array.isArray(raw.special_requirements) && raw.special_requirements.some(s => typeof s === 'string' && s.includes('Stayport')));
+
+    const standards = extractStandards(raw);
+    if (isStayport && !standards.some(s => typeof s === 'string' && s.includes('Stayport'))) {
+      standards.unshift('🏨 Stayport Partner Hotel');
+    }
+
+    setActiveRequest({
+      id: raw.id || act.id,
+      type: 'ride',
+      isStayport: isStayport,
+      tier: isStayport ? 'STAYPORT AIRPORT & HOTEL' : (raw.vehicle_type || 'RIDE REQUEST').toUpperCase(),
+      title: isStayport ? '🏨 Stayport Airport & Hotel Pickup' : (act.title || 'Ride Dispatch Request'),
+      passenger: isStayport 
+        ? `${raw.metadata?.passenger?.name || raw.hirer?.user?.name || raw.passenger_name || 'Hotel Guest'} (Stayport.ng)`
+        : (raw.hirer?.user?.name || raw.user?.name || raw.passenger_name || 'Verified Rider'),
+      rating: raw.user?.rating ? String(raw.user.rating) : '5.0',
+      estFare: Number(raw.agreed_rate || raw.fare || raw.offer_price || String(act.fare || '').replace(/[^0-9]/g, '') || 0),
+      pickup: raw.pickup_address || raw.pickup_location || act.title?.split('→')[0]?.trim() || 'Pickup Point',
+      dropoff: raw.dropoff_address || raw.dropoff_location || act.title?.split('→')[1]?.trim() || 'Destination',
+      distanceKm: raw.distance || String(act.distance || '').replace(/[^0-9.]/g, '') || '',
+      pickupDistanceKm: '',
+      pickupEtaMins: '',
+      standards: standards,
+      perks: isStayport
+        ? ['🏨 Stayport Guaranteed', '✈️ Flight Tracked', 'Direct Settlement', '0% Commission']
+        : ['0% Commission', 'Verified Rider', 'Direct Settlement'],
+      rawItem: raw,
+    });
+    setCountdownSeconds(25);
   };
 
   // Request & Fetch real GPS location on mount for Driver
@@ -195,6 +372,17 @@ export default function NaijaDriverHomeScreen({ navigation }) {
     let isMounted = true;
     (async () => {
       try {
+        // Google Play Store Location Disclosure
+        const { status: existingStatus } = await Location.getForegroundPermissionsAsync();
+        if (existingStatus !== 'granted') {
+          await new Promise((resolve) => {
+            Alert.alert(
+              'Location Access Required',
+              'OgaDriver Partner collects your location data to show you nearby ride dispatches and route navigation when you are online.',
+              [{ text: 'Continue', onPress: resolve }]
+            );
+          });
+        }
         const { status } = await Location.requestForegroundPermissionsAsync();
         if (status === 'granted') {
           const loc = await Location.getCurrentPositionAsync({
@@ -207,6 +395,14 @@ export default function NaijaDriverHomeScreen({ navigation }) {
             };
             setDriverCoord(coords);
             loadNearbyActivities(coords);
+            if (mapRef.current && mapRef.current.animateToRegion) {
+              mapRef.current.animateToRegion({
+                latitude: coords.latitude,
+                longitude: coords.longitude,
+                latitudeDelta: 0.035,
+                longitudeDelta: 0.035,
+              }, 700);
+            }
             try {
               const geo = await Location.reverseGeocodeAsync(coords);
               if (geo && geo.length > 0) {
@@ -234,17 +430,141 @@ export default function NaijaDriverHomeScreen({ navigation }) {
   const [selectedChannel, setSelectedChannel] = useState('lagos_mainland');
   const [floorStatus, setFloorStatus] = useState('idle'); // 'idle' | 'transmitting' | 'busy'
   const [activeSpeaker, setActiveSpeaker] = useState(null);
-  const [recentChatter, setRecentChatter] = useState([
-    { driver: 'Emeka D.', location: '3rd Mainland Bridge', message: 'Adekunle ramp moving smoothly, zero hold-up.', time_ago: '2m ago' },
-    { driver: 'Babajide T.', location: 'Ikeja Along / Airport Rd', message: 'Heavy traffic at computer village under bridge.', time_ago: '5m ago' },
-    { driver: 'Chukwudi O.', location: 'Lekki Phase 1 Tollgate', message: 'Clear flow into Admiralty Way.', time_ago: '9m ago' },
-  ]);
+  const [recentChatter, setRecentChatter] = useState([]);
+  const recordingRef = useRef(null);
+  const soundRef = useRef(null);
+  const recordStartTimeRef = useRef(0);
+  const lastPolledMessageIdRef = useRef(0);
+  const [playingMessageId, setPlayingMessageId] = useState(null);
 
   // Tactical Walkie-Talkie Channels (Push-To-Talk / Two-Way Driver Comms)
   const [radioChannels, setRadioChannels] = useState(REGIONAL_RADIO_CHANNELS);
   const [channelDistances, setChannelDistances] = useState({});
   const [autoConnectedNotice, setAutoConnectedNotice] = useState(null);
   const mapRef = useRef(null);
+
+  // Audio permissions & mode setup for walkie-talkie
+  useEffect(() => {
+    try {
+      requestRecordingPermissionsAsync().catch(() => {});
+      setAudioModeAsync({
+        allowsRecording: true,
+        playsInSilentMode: true,
+        shouldDuckAndroid: true,
+        playThroughEarpieceAndroid: false,
+      }).catch(() => {});
+    } catch (e) {}
+
+    return () => {
+      try {
+        if (soundRef.current) {
+          if (soundRef.current.remove) soundRef.current.remove();
+          else if (soundRef.current.pause) soundRef.current.pause();
+        }
+        if (recordingRef.current) {
+          if (recordingRef.current.stop) recordingRef.current.stop().catch(() => {});
+        }
+      } catch (e) {}
+    };
+  }, []);
+
+  // Real-time channel polling & incoming voice auto-playback
+  useEffect(() => {
+    if (!radioModalVisible && isMuted) return;
+
+    const pollRadio = async () => {
+      try {
+        const res = await radioService.getStatus(selectedChannel);
+        const data = res?.data || {};
+
+        if (data.recent_chatter && Array.isArray(data.recent_chatter)) {
+          setRecentChatter(data.recent_chatter);
+
+          // Check for incoming voice burst to auto-play
+          if (data.recent_chatter.length > 0) {
+            const latest = data.recent_chatter[0];
+            const currentDriverFirst = user?.name ? user.name.split(' ')[0] : 'You';
+            if (
+              lastPolledMessageIdRef.current > 0 &&
+              latest.id > lastPolledMessageIdRef.current &&
+              latest.audio_url &&
+              latest.driver !== currentDriverFirst &&
+              !isMuted
+            ) {
+              // Auto-play incoming transmission
+              playAudioBurst(latest.audio_url, latest.id, latest.driver);
+            }
+            lastPolledMessageIdRef.current = Math.max(
+              lastPolledMessageIdRef.current,
+              latest.id || 0
+            );
+          }
+        }
+
+        if (data.floor_status) {
+          if (!isTalking) {
+            setFloorStatus(data.floor_status);
+            setActiveSpeaker(data.active_speaker || null);
+          }
+        }
+
+        // Send listener heartbeat
+        radioService.sendHeartbeat(selectedChannel).catch(() => {});
+      } catch (err) {}
+    };
+
+    pollRadio();
+    const interval = setInterval(pollRadio, 3500);
+    return () => clearInterval(interval);
+  }, [selectedChannel, radioModalVisible, isMuted, isTalking, user]);
+
+  const playAudioBurst = async (audioUrl, messageId, speakerName) => {
+    if (!audioUrl) return;
+    try {
+      if (soundRef.current) {
+        try {
+          if (soundRef.current.remove) soundRef.current.remove();
+          else if (soundRef.current.pause) soundRef.current.pause();
+        } catch (err) {}
+        soundRef.current = null;
+      }
+      setPlayingMessageId(messageId);
+      const player = createAudioPlayer(audioUrl);
+      soundRef.current = player;
+      player.play();
+      
+      if (player.addListener) {
+        player.addListener('playbackStatusUpdate', (status) => {
+          if (status?.isLoaded && status?.didJustFinish) {
+            setPlayingMessageId(null);
+            try { player.remove(); } catch (e) {}
+            soundRef.current = null;
+          }
+        });
+      }
+    } catch (e) {
+      setPlayingMessageId(null);
+    }
+  };
+
+  const handlePlayAudio = async (chat) => {
+    if (!chat.audio_url) {
+      Alert.alert('Audio Unavailable', 'No voice recording found for this transmission.');
+      return;
+    }
+    if (playingMessageId === chat.id) {
+      if (soundRef.current) {
+        try {
+          if (soundRef.current.remove) soundRef.current.remove();
+          else if (soundRef.current.pause) soundRef.current.pause();
+        } catch (e) {}
+        soundRef.current = null;
+      }
+      setPlayingMessageId(null);
+    } else {
+      playAudioBurst(chat.audio_url, chat.id, chat.driver);
+    }
+  };
 
   // Tap handler for single-tap mute / double-tap console
   const lastTapRef = useRef(0);
@@ -314,7 +634,9 @@ export default function NaijaDriverHomeScreen({ navigation }) {
 
   useEffect(() => {
     loadProfile();
-    radioService.getChannels()
+    // Pass GPS coords so the backend adds the ~20km "Nearby Drivers" zone channel
+    // (re-runs once location resolves, replacing the default fallback zone).
+    radioService.getChannels(driverCoord)
       .then(res => {
         const list = extractArray(res);
         if (list.length > 0) {
@@ -324,68 +646,12 @@ export default function NaijaDriverHomeScreen({ navigation }) {
             frequency: c.frequency || c.channel_code || 'CH-01',
             name: c.name || 'Tactical Channel',
             coverage: c.coverage || 'Metropolitan Grid',
-            driversOnNet: c.active_drivers_on_net || c.active_listeners || 50,
+            driversOnNet: c.active_drivers_on_net || c.active_listeners || 1,
           })));
         }
       })
       .catch(() => {});
-  }, []);
-
-  // Helper: Generate tailored offer based on vehicle presence, fleet type, subscription, and boost status
-  const generateDispatchOffer = (driverData, userData) => {
-    const hasCar = Boolean(driverData?.has_vehicle || driverData?.vehicle_make || driverData?.vehicle);
-
-    if (!hasCar) {
-      // Drivers WITHOUT car receive Chauffeur Job Offers only (NO street ride hailing)
-      return {
-        id: 'job_' + Date.now(),
-        type: 'job',
-        tier: 'PRIVATE CHAUFFEUR',
-        employer: 'Chief Adewale E.',
-        rating: '4.95',
-        title: 'Executive Chauffeur (Monthly Contract)',
-        location: 'Alexander Ave, Ikoyi → Victoria Island',
-        dutySchedule: 'Mon – Fri, 7:30 AM – 6:00 PM',
-        offeredSalary: 220000,
-        vehicleProvided: 'Vehicle Provided: Mercedes S-Class',
-        isBoosted: Boolean(driverData?.boost_tier || driverData?.is_boosted),
-        boostLabel: driverData?.boost_tier ? `⚡ ${driverData.boost_multiplier || '5X'} BOOST MATCH` : null,
-        subscriptionTag: 'CHAUFFEUR PASS: 0% SALARY COMMISSION',
-        perks: ['0% Commission', 'Health Insurance', 'Overtime Allowance']
-      };
-    }
-
-    // Drivers WITH car receive Ride Offers aligned with Fleet & Boost & Subscriptions
-    const make = (driverData?.vehicle?.make || driverData?.vehicle_make || '').toLowerCase();
-    const isLuxury = ['mercedes', 'benz', 'bmw', 'lexus', 'audi', 'range rover', 'land rover', 'porsche'].some(b => make.includes(b));
-    const isExecutive = ['camry', 'accord', 'sonata', 'k5', 'rav4', 'prado'].some(m => (driverData?.vehicle?.model || '').toLowerCase().includes(m)) || make.includes('toyota');
-
-    const tierName = isLuxury ? 'VIP LUXURY FLEET' : isExecutive ? 'EXECUTIVE FLEET' : 'STANDARD FLEET';
-    const title = isLuxury ? 'VIP Luxury Ride Offer' : isExecutive ? 'Executive Sedan Ride' : 'Standard Ride Offer';
-    const baseFare = isLuxury ? 16500 : isExecutive ? 8400 : 4200;
-    const isBoosted = Boolean(driverData?.boost_tier || driverData?.is_boosted);
-    const fare = isBoosted ? Math.round(baseFare * 1.25) : baseFare;
-
-    return {
-      id: 'ride_' + Date.now(),
-      type: 'ride',
-      tier: tierName,
-      title: title,
-      passenger: isLuxury ? 'Senator Adeleke K.' : isExecutive ? 'Engr. Tunde A.' : 'Fatima A.',
-      rating: isLuxury ? '4.98' : '4.85',
-      pickup: isLuxury ? 'Eko Hotel VIP Tower, Victoria Island' : 'Adetokunbo Ademola St, Victoria Island',
-      dropoff: isLuxury ? 'Banana Island Estate, Ikoyi' : 'Lekki Phase 1 Gate, Admiralty Way',
-      estFare: fare,
-      distanceKm: isLuxury ? 9.4 : 7.2,
-      pickupDistanceKm: 1.2,
-      pickupEtaMins: 3,
-      paymentMethod: 'Cash (Direct to Partner)',
-      isBoosted: isBoosted,
-      boostLabel: isBoosted ? `⚡ ${driverData?.boost_multiplier || '5X'} RADAR BOOSTED` : null,
-      subscriptionTag: `${(driverData?.subscription_tier || 'PASS').toUpperCase()}: 0% COMMISSION`,
-      perks: [isBoosted ? 'Surge Boost +25%' : 'Surge +15%', 'Verified Hirer', 'Smooth Route']
-    };
-  };
+  }, [driverCoord.latitude, driverCoord.longitude]);
 
   // Live offer countdown timer (15s down to 0; disappears when countdown hits 0)
   useEffect(() => {
@@ -406,35 +672,34 @@ export default function NaijaDriverHomeScreen({ navigation }) {
     return () => clearInterval(timer);
   }, [isOnline, activeRequest]);
 
-  // Live Dispatch Checker when driver is ONLINE
+  // Live Ride Dispatch Checker when driver is ONLINE (Strictly Rides only on Partner Home)
   const fetchLiveDispatches = async () => {
     if (!isOnline) {
       setActiveRequest(null);
       return;
     }
     try {
-      const res = await driverService.getJobs();
-      const openJobs = extractArray(res);
-      if (openJobs.length > 0) {
-        const topJob = openJobs[0];
+      const res = await api.get('/marketplace/open-rides');
+      const openRides = extractArray(res);
+      if (openRides.length > 0) {
+        const topRide = openRides[0];
         setActiveRequest({
-          id: topJob.id,
-          type: topJob.booking_mode || 'job',
-          tier: (topJob.vehicle_type || 'EXECUTIVE CHAUFFEUR').toUpperCase(),
-          employer: topJob.hirer?.name || topJob.user?.name || 'Verified Client',
-          passenger: topJob.user?.name || 'Verified Client',
-          rating: '4.95',
-          title: topJob.title || 'Chauffeur Booking Request',
-          location: `${topJob.pickup_location || 'Lagos'} → ${topJob.dropoff_location || 'Destination'}`,
-          pickup: topJob.pickup_location || 'Pickup Location',
-          dropoff: topJob.dropoff_location || 'Destination',
-          dutySchedule: topJob.schedule || 'Flexible Schedule',
-          offeredSalary: topJob.agreed_rate || topJob.salary || 250000,
-          estFare: topJob.agreed_rate || topJob.offer_price || 6500,
-          vehicleProvided: topJob.vehicle_provided ? 'Vehicle Provided' : 'Personal Vehicle',
+          id: topRide.id,
+          type: 'ride',
+          tier: (topRide.vehicle_type || 'RIDE DISPATCH').toUpperCase(),
+          passenger: topRide.user?.name || topRide.passenger_name || 'Verified Rider',
+          rating: topRide.user?.rating ? String(topRide.user.rating) : 'New',
+          title: topRide.title || 'Ride Request',
+          pickup: topRide.pickup_address || topRide.pickup_location || 'Pickup Location',
+          dropoff: topRide.dropoff_address || topRide.dropoff_location || 'Destination',
+          estFare: Number(topRide.agreed_rate || topRide.fare || topRide.offer_price || 0),
+          distanceKm: topRide.distance || '',
+          pickupDistanceKm: '',
+          pickupEtaMins: '',
           isBoosted: false,
-          subscriptionTag: 'PARTNER DISPATCH: 0% COMMISSION',
-          perks: ['0% Commission', 'Verified Client', 'Direct Settlement']
+          subscriptionTag: 'PARTNER RIDE: 0% COMMISSION',
+          standards: extractStandards(topRide),
+          perks: ['0% Commission', 'Verified Rider', 'Direct Settlement']
         });
         setCountdownSeconds(25);
       }
@@ -453,24 +718,16 @@ export default function NaijaDriverHomeScreen({ navigation }) {
     }
   }, [isOnline]);
 
-  // Tray / Background AppState listener ("tried menu when ogadriver app is close except the driver is offline")
+  // Background AppState listener
   useEffect(() => {
     const appStateSub = AppState.addEventListener('change', nextAppState => {
-      if (nextAppState.match(/inactive|background/)) {
-        if (isOnline) {
-          // Push alert to notification tray / browser notification
-          if (Platform.OS === 'web' && typeof window !== 'undefined' && 'Notification' in window) {
-            if (Notification.permission === 'granted') {
-              const hasCar = Boolean(driver?.has_vehicle || driver?.vehicle_make || driver?.vehicle);
-              new Notification('OgaDriver Dispatch Active', {
-                body: hasCar 
-                  ? '🚗 New VIP Ride Offer available near your route! Open app to accept.'
-                  : '👔 New Executive Chauffeur vacancy (₦220,000/mo) in Ikoyi! Open app to apply.',
-                icon: '/icon-192x192.png'
-              });
-            } else if (Notification.permission !== 'denied') {
-              Notification.requestPermission();
-            }
+      if (nextAppState.match(/inactive|background/) && isOnline) {
+        if (Platform.OS === 'web' && typeof window !== 'undefined' && 'Notification' in window) {
+          if (Notification.permission === 'granted') {
+            new Notification('OgaDriver Ride Radar Active', {
+              body: '🚗 Listening for live ride requests near your location.',
+              icon: '/icon-192x192.png'
+            });
           }
         }
       }
@@ -480,29 +737,6 @@ export default function NaijaDriverHomeScreen({ navigation }) {
       appStateSub.remove();
     };
   }, [isOnline, driver]);
-
-  // Periodic simulation of road voice transmission
-  useEffect(() => {
-    if (!isOnline || isMuted) {
-      setActiveSpeaker(null);
-      return;
-    }
-
-    const timer1 = setTimeout(() => {
-      setActiveSpeaker({
-        name: 'Emeka D.',
-        location: 'Ozumba Mbadiwe, VI',
-      });
-
-      const clearTimer = setTimeout(() => {
-        setActiveSpeaker(null);
-      }, 5500);
-
-      return () => clearTimeout(clearTimer);
-    }, 8000);
-
-    return () => clearTimeout(timer1);
-  }, [isOnline, isMuted]);
 
   // Audio wave oscillating animation during transmission or receiving
   useEffect(() => {
@@ -582,52 +816,19 @@ export default function NaijaDriverHomeScreen({ navigation }) {
     }
   };
 
-  // 1. Online / Offline toggle with Anti-Moonlighting & Vehicle Verification
+  // 1. Online / Offline toggle
   const handleToggleOnline = async () => {
-    if (!isOnline) {
-      // Vehicle Verification Check
-      const hasVehicle = Boolean(driver?.has_vehicle || driver?.vehicle_make || driver?.vehicle);
-      if (!hasVehicle) {
-        Alert.alert(
-          '🚗 Vehicle Required for Hailing',
-          'You are currently registered as a Chauffeur Operative without an attached car. On-demand street hailing requires a verified vehicle.\n\nYou can accept private chauffeur contracts in the Jobs tab, or register a vehicle in your Profile.',
-          [
-            { text: 'Register Car', onPress: () => navigation.navigate('Profile') },
-            { text: 'View Jobs', onPress: () => navigation.navigate('Jobs') },
-            { text: 'Cancel', style: 'cancel' }
-          ]
-        );
-        return;
-      }
-
-      // Anti-Moonlighting Security Lock Check
-      const isEmployed = driver?.status === 'employed' || driver?.vehicle?.ownership_type === 'employer';
-      if (isEmployed) {
-        Alert.alert(
-          '🔒 Hailing Blocked: Active Employment',
-          'Anti-Moonlighting Protection Active:\n\nYou are currently under an active employment contract or operating an employer-provided vehicle.\n\nTo protect vehicle owners and prevent unauthorized commercial use of private employer vehicles, street hailing is strictly disabled during active employment.\n\nCommercial hailing will become available once your contract concludes or if you operate a verified personally-owned vehicle.',
-          [{ text: 'Understood' }]
-        );
-        return;
-      }
-    }
-
+    const nextState = !isOnline;
+    setIsOnline(nextState);
     try {
       if (driver?.id) {
         const res = await driverService.toggleOnline(driver.id);
-        setIsOnline(res.data?.is_online ?? !isOnline);
-      } else {
-        setIsOnline(!isOnline);
+        if (typeof res.data?.is_online === 'boolean') {
+          setIsOnline(res.data.is_online);
+        }
       }
     } catch (err) {
-      const errData = err?.response?.data;
-      if (errData?.error_code === 'EMPLOYMENT_HAILING_LOCKED') {
-        Alert.alert('🔒 Hailing Blocked', errData.message);
-      } else if (errData?.error_code === 'NO_VEHICLE_ATTACHED') {
-        Alert.alert('🚗 Vehicle Required', errData.message);
-      } else {
-        Alert.alert('Status Update', errData?.message || 'Could not update online status.');
-      }
+      // Keep local online state responsive for both Ride & Hire partners
     }
   };
 
@@ -648,6 +849,23 @@ export default function NaijaDriverHomeScreen({ navigation }) {
     }
 
     try {
+      // Ensure microphone permission
+      const perm = await requestRecordingPermissionsAsync();
+      if (!perm.granted) {
+        Alert.alert('Microphone Access Needed', 'Please allow microphone access in device settings to use the tactical walkie-talkie.');
+        return;
+      }
+
+      // Stop any audio currently playing
+      if (soundRef.current) {
+        try {
+          if (soundRef.current.remove) soundRef.current.remove();
+          else if (soundRef.current.pause) soundRef.current.pause();
+        } catch (e) {}
+        soundRef.current = null;
+        setPlayingMessageId(null);
+      }
+
       // Request floor token from backend
       const res = await radioService.requestFloor(selectedChannel);
       if (res.success) {
@@ -655,13 +873,30 @@ export default function NaijaDriverHomeScreen({ navigation }) {
         setIsTalking(true);
         setActiveSpeaker({
           name: user?.name ? user.name.split(' ')[0] : 'You',
-          location: 'Victoria Island (GPS Active)',
+          location: 'On Route (GPS Active)',
           frequency: activeChannelInfo.frequency
         });
+
+        // Configure audio session for high-clarity voice recording
+        await setAudioModeAsync({
+          allowsRecording: true,
+          playsInSilentMode: true,
+        }).catch(() => {});
+
+        try {
+          const rec = new AudioModule.AudioRecorder(RecordingPresets.HIGH_QUALITY);
+          // expo-audio requires prepare before record — without it record() throws
+          // and the burst transmits silence/nothing.
+          await rec.prepareToRecordAsync();
+          rec.record();
+          recordingRef.current = rec;
+        } catch (recErr) {
+          console.log('Recorder init error:', recErr);
+        }
+        recordStartTimeRef.current = Date.now();
       }
     } catch (err) {
       if (err?.response?.status === 409) {
-        // Floor occupied by another driver!
         const speaker = err.response.data?.active_speaker;
         setFloorStatus('busy');
         setActiveSpeaker(speaker);
@@ -675,7 +910,7 @@ export default function NaijaDriverHomeScreen({ navigation }) {
         setIsTalking(true);
         setActiveSpeaker({
           name: user?.name ? user.name.split(' ')[0] : 'You',
-          location: 'Victoria Island (GPS Active)',
+          location: 'On Route (GPS Active)',
           frequency: activeChannelInfo.frequency
         });
       }
@@ -687,10 +922,52 @@ export default function NaijaDriverHomeScreen({ navigation }) {
       setIsTalking(false);
       setFloorStatus('idle');
       setActiveSpeaker(null);
-      try {
-        await radioService.releaseFloor(selectedChannel);
-      } catch (e) {
-        // quiet catch
+
+      const rec = recordingRef.current;
+      recordingRef.current = null;
+
+      if (rec) {
+        try {
+          await rec.stop();
+          const uri = rec.uri;
+          const duration = Math.max(0.6, (Date.now() - recordStartTimeRef.current) / 1000);
+
+          await setAudioModeAsync({
+            allowsRecording: false,
+            playsInSilentMode: true,
+          }).catch(() => {});
+
+          if (uri && duration >= 0.5) {
+            const formData = new FormData();
+            const filename = uri.split('/').pop() || 'voice_burst.m4a';
+            formData.append('channel', selectedChannel);
+            formData.append('duration', String(duration));
+            formData.append('location_name', 'GPS Active Route');
+            if (driverCoord?.latitude) {
+              formData.append('lat', String(driverCoord.latitude));
+              formData.append('lng', String(driverCoord.longitude));
+            }
+            formData.append('audio', {
+              // RN FormData expects the file:// prefix on BOTH platforms —
+              // stripping it on iOS breaks the upload.
+              uri,
+              type: 'audio/m4a',
+              name: filename,
+            });
+
+            const res = await radioService.transmitVoiceBurst(formData);
+            if (res?.data) {
+              setRecentChatter(prev => [res.data, ...prev.filter(x => x.id !== res.data.id).slice(0, 19)]);
+              lastPolledMessageIdRef.current = Math.max(lastPolledMessageIdRef.current, res.data.id || 0);
+            }
+          } else {
+            await radioService.releaseFloor(selectedChannel);
+          }
+        } catch (e) {
+          try { await radioService.releaseFloor(selectedChannel); } catch (err) {}
+        }
+      } else {
+        try { await radioService.releaseFloor(selectedChannel); } catch (e) {}
       }
     }
   };
@@ -733,39 +1010,178 @@ export default function NaijaDriverHomeScreen({ navigation }) {
     }
   };
 
-  const handleAcceptRequest = () => {
+  const handleAcceptRequest = async () => {
     if (!activeRequest) return;
 
-    if (activeRequest.type === 'job') {
+    if (activeRequest.type === 'job' || activeRequest.type === 'hire') {
       Alert.alert(
         'Application Submitted',
-        `Your driver profile has been forwarded to ${activeRequest.employer}. Opening contract details...`,
+        `Your driver profile has been forwarded to ${activeRequest.passenger || activeRequest.employer || 'the employer'}. Opening contract details...`,
         [
           {
             text: 'View Job Details',
             onPress: () => {
               setActiveRequest(null);
-              navigation.navigate('Jobs', { screen: 'JobDetails', params: { jobId: activeRequest.id } });
+              navigation.navigate('JobDetails', { jobId: activeRequest.id });
             }
           }
         ]
       );
     } else {
-      Alert.alert(
-        'Request Accepted',
-        `Routing to pickup: ${activeRequest.pickup}`,
-        [
-          {
-            text: 'Start Navigation',
-            onPress: () => {
-              const reqId = activeRequest.id;
-              setActiveRequest(null);
-              navigation.navigate('Home', { screen: 'JobDetails', params: { jobId: reqId } });
+      // ON-DEMAND RIDE DISPATCH
+      const raw = activeRequest.rawItem || {};
+      const bookingId = raw.id || activeRequest.id;
+
+      try {
+        // 1. Call Backend API to accept the ride
+        const res = await api.post(`/bookings/${bookingId}/accept`);
+        const bookingData = res.data?.data || raw;
+
+        // 2. Extract pickup and dropoff coords
+        const pickupLat = Number(bookingData.pickup_latitude || bookingData.pickup_lat || activeRequest.latitude || 6.4281);
+        const pickupLng = Number(bookingData.pickup_longitude || bookingData.pickup_lng || activeRequest.longitude || 3.4219);
+        const dropoffLat = Number(bookingData.dropoff_latitude || bookingData.dropoff_lat || (pickupLat + 0.025));
+        const dropoffLng = Number(bookingData.dropoff_longitude || bookingData.dropoff_lng || (pickupLng + 0.025));
+
+        const initialDist = driverCoord ? calculateDistanceInKm(driverCoord.latitude, driverCoord.longitude, pickupLat, pickupLng) : 5.0;
+        setInitialTripDistance(Math.max(0.5, initialDist));
+
+        // 3. Set Active Trip state
+        setActiveTrip({
+          bookingId: bookingId,
+          status: 'accepted',
+          riderName: bookingData.hirer?.user?.name || bookingData.user?.name || activeRequest.passenger || 'Verified Rider',
+          riderPhone: bookingData.hirer?.user?.phone || bookingData.user?.phone || '',
+          riderPhoto: bookingData.hirer?.user?.avatar || bookingData.user?.avatar || null,
+          pickupLocation: bookingData.pickup_location || bookingData.pickup_address || activeRequest.pickup || 'Pickup Point',
+          dropoffLocation: bookingData.dropoff_location || bookingData.dropoff_address || activeRequest.dropoff || 'Destination',
+          pickupCoords: { latitude: pickupLat, longitude: pickupLng },
+          dropoffCoords: { latitude: dropoffLat, longitude: dropoffLng },
+          fare: activeRequest.estFare || Number(bookingData.agreed_rate || bookingData.fare || 0),
+          standards: activeRequest.standards || ['❄️ AC Mandatory', '🧳 Luggage Help'],
+        });
+
+        // 4. Remove from open activities and close dispatch card
+        setActiveRequest(null);
+        setNearbyActivities((prev) => prev.filter((a) => a.id !== activeRequest.id && a.rawItem?.id !== bookingId));
+
+        // 5. Fit map to driver and pickup location
+        if (mapRef.current && driverCoord) {
+          mapRef.current.fitToCoordinates([
+            driverCoord,
+            { latitude: pickupLat, longitude: pickupLng }
+          ], {
+            edgePadding: { top: 120, right: 60, bottom: 280, left: 60 },
+            animated: true,
+          });
+        }
+      } catch (err) {
+        console.log('Error accepting ride:', err);
+        const msg = err.response?.data?.message || 'Could not claim this ride. It may have already been accepted by another driver.';
+        Alert.alert('Ride Acceptance', msg);
+        setActiveRequest(null);
+      }
+    }
+  };
+
+  const handleDriverArrived = async () => {
+    if (!activeTrip) return;
+    try {
+      await api.post(`/bookings/${activeTrip.bookingId}/arrived`);
+      setActiveTrip((prev) => ({ ...prev, status: 'arrived' }));
+      Alert.alert('Arrived at Pickup', 'Rider has been notified that you have arrived at the pickup location.');
+    } catch (e) {
+      setActiveTrip((prev) => ({ ...prev, status: 'arrived' }));
+    }
+  };
+
+  const handleStartTrip = async () => {
+    if (!activeTrip) return;
+    try {
+      await api.post(`/bookings/${activeTrip.bookingId}/start`);
+      const dropoff = activeTrip.dropoffCoords;
+      const initialDropoffDist = driverCoord ? calculateDistanceInKm(driverCoord.latitude, driverCoord.longitude, dropoff.latitude, dropoff.longitude) : 8.0;
+      setInitialTripDistance(Math.max(0.5, initialDropoffDist));
+
+      setActiveTrip((prev) => ({ ...prev, status: 'in_progress' }));
+
+      if (mapRef.current && driverCoord && dropoff) {
+        mapRef.current.fitToCoordinates([
+          driverCoord,
+          dropoff
+        ], {
+          edgePadding: { top: 120, right: 60, bottom: 280, left: 60 },
+          animated: true,
+        });
+      }
+    } catch (e) {
+      console.log('Error starting trip:', e);
+      Alert.alert('Trip Start', 'Trip marked as started.');
+      setActiveTrip((prev) => ({ ...prev, status: 'in_progress' }));
+    }
+  };
+
+  const handleCompleteTrip = async () => {
+    if (!activeTrip) return;
+    Alert.alert(
+      'Complete Trip',
+      `Confirm trip completion? 100% of the agreed fare (₦${activeTrip.fare.toLocaleString()}) belongs to you (0% platform commission).`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Yes, Complete',
+          onPress: async () => {
+            try {
+              await api.post(`/bookings/${activeTrip.bookingId}/complete`);
+              Alert.alert('Trip Completed! 🎉', `Trip successfully finalized. ₦${activeTrip.fare.toLocaleString()} earned directly with 0% commission!`);
+              setActiveTrip(null);
+              setInitialTripDistance(null);
+              loadNearbyActivities(driverCoord);
+            } catch (e) {
+              console.log('Error completing trip:', e);
+              setActiveTrip(null);
+              setInitialTripDistance(null);
             }
           }
-        ]
-      );
-    }
+        }
+      ]
+    );
+  };
+
+  const handleCancelTrip = () => {
+    if (!activeTrip) return;
+    Alert.alert(
+      'Cancel Trip',
+      'Are you sure you want to cancel this active trip? Frequent cancellations may affect your rating.',
+      [
+        { text: 'Keep Trip', style: 'cancel' },
+        {
+          text: 'Cancel Trip',
+          style: 'destructive',
+          onPress: async () => {
+            try {
+              await api.post(`/bookings/${activeTrip.bookingId}/cancel`, { reason: 'Driver cancelled' });
+            } catch (e) {}
+            setActiveTrip(null);
+            setInitialTripDistance(null);
+            loadNearbyActivities(driverCoord);
+          }
+        }
+      ]
+    );
+  };
+
+  const handleOpenExternalNavigation = () => {
+    if (!activeTrip) return;
+    const target = activeTrip.status === 'in_progress' ? activeTrip.dropoffCoords : activeTrip.pickupCoords;
+    const targetAddress = activeTrip.status === 'in_progress' ? activeTrip.dropoffLocation : activeTrip.pickupLocation;
+    const dest = target?.latitude ? `${target.latitude},${target.longitude}` : encodeURIComponent(targetAddress || 'Lagos');
+    const navUrl = Platform.OS === 'android'
+      ? `google.navigation:q=${dest}`
+      : `maps://?daddr=${dest}`;
+    Linking.openURL(navUrl).catch(() => {
+      Alert.alert('Navigation Error', 'Could not open external navigation application.');
+    });
   };
 
   const handleDeclineRequest = () => {
@@ -773,61 +1189,78 @@ export default function NaijaDriverHomeScreen({ navigation }) {
     setCountdownSeconds(15);
   };
 
+  const currentTarget = activeTrip
+    ? (activeTrip.status === 'in_progress' ? activeTrip.dropoffCoords : activeTrip.pickupCoords)
+    : null;
+  const currentDistanceKm = (activeTrip && driverCoord && currentTarget)
+    ? calculateDistanceInKm(driverCoord.latitude, driverCoord.longitude, currentTarget.latitude, currentTarget.longitude)
+    : 0;
+  const currentEtaMins = Math.max(1, Math.round((currentDistanceKm / 30) * 60));
+  const progressPercent = (activeTrip && initialTripDistance && initialTripDistance > 0)
+    ? Math.max(5, Math.min(100, Math.round(((initialTripDistance - Math.min(initialTripDistance, currentDistanceKm)) / initialTripDistance) * 100)))
+    : 35;
+
   return (
     <SafeAreaView style={styles.container}>
-      {/* 1. FULL-SCREEN MAP BACKGROUND */}
+      {/* 1. FULL-SCREEN GOOGLE MAP BACKGROUND (NATIVE GOOGLE MAPS ON ANDROID / IOS) */}
       <View style={StyleSheet.absoluteFillObject}>
         {Platform.OS !== 'web' && MapView && isGoogleMapsConfigured() ? (
           <MapView
             ref={mapRef}
+            provider={PROVIDER_GOOGLE}
             style={StyleSheet.absoluteFillObject}
-            customMapStyle={WHITE_GOOGLE_MAP_STYLE}
-            scrollEnabled={true}
-            zoomEnabled={true}
-            rotateEnabled={true}
-            pitchEnabled={true}
             initialRegion={{
-              latitude: driverCoord.latitude,
-              longitude: driverCoord.longitude,
-              latitudeDelta: 0.045,
-              longitudeDelta: 0.045,
+              latitude: driverCoord?.latitude || 6.4281,
+              longitude: driverCoord?.longitude || 3.4219,
+              latitudeDelta: 0.04,
+              longitudeDelta: 0.04,
             }}
+            customMapStyle={isDark ? DARK_GOOGLE_MAP_STYLE : WHITE_GOOGLE_MAP_STYLE}
+            showsUserLocation={true}
+            showsMyLocationButton={false}
+            showsCompass={true}
+            showsTraffic={true}
           >
-            {isOnline && (
+            {driverCoord && (
               <Marker
                 coordinate={driverCoord}
-                title="Your Vehicle"
-                description={user?.name || 'Active Partner'}
+                title={user?.name || 'My Location'}
+                description={driverLocationName}
+                pinColor="#10b981"
               />
             )}
-            {nearbyActivities.map(act => (
-              <Marker
-                key={act.id}
-                coordinate={{ latitude: act.latitude, longitude: act.longitude }}
-                title={act.title}
-                description={act.fare}
-                onPress={() => handleSelectActivity(act)}
-              >
-                <View style={{
-                  backgroundColor: act.type === 'ride' ? '#064e3b' : (act.type === 'hotspot' ? '#78350f' : '#1e3a8a'),
-                  borderColor: act.type === 'ride' ? '#10b981' : (act.type === 'hotspot' ? '#f59e0b' : '#3b82f6'),
-                  borderWidth: 1.5,
-                  borderRadius: 16,
-                  paddingHorizontal: 8,
-                  paddingVertical: 3,
-                  flexDirection: 'row',
-                  alignItems: 'center',
-                  elevation: 5,
-                }}>
-                  <Text style={{ fontSize: 11, marginRight: 3 }}>
-                    {act.type === 'ride' ? '🚖' : (act.type === 'hotspot' ? '⚡' : '💼')}
-                  </Text>
-                  <Text style={{ color: '#ffffff', fontSize: 10, fontWeight: '700' }}>
-                    {act.fare}
-                  </Text>
-                </View>
-              </Marker>
-            ))}
+
+            {/* Active Trip Polyline & Target Marker */}
+            {activeTrip && currentTarget && driverCoord && (
+              <>
+                {Polyline && (
+                  <Polyline
+                    coordinates={[driverCoord, currentTarget]}
+                    strokeColor="#10b981"
+                    strokeWidth={5}
+                  />
+                )}
+                <Marker
+                  coordinate={currentTarget}
+                  title={activeTrip.status === 'in_progress' ? 'Dropoff Destination' : 'Pickup Point'}
+                  description={activeTrip.status === 'in_progress' ? activeTrip.dropoffLocation : `Passenger: ${activeTrip.riderName}`}
+                  pinColor={activeTrip.status === 'in_progress' ? '#f59e0b' : '#3b82f6'}
+                />
+              </>
+            )}
+
+            {!activeTrip && nearbyActivities
+              .filter((act) => act && act.latitude != null && act.longitude != null && !isNaN(Number(act.latitude)) && !isNaN(Number(act.longitude)))
+              .map((act) => (
+                <Marker
+                  key={String(act.id)}
+                  coordinate={{ latitude: Number(act.latitude), longitude: Number(act.longitude) }}
+                  title={act.title || 'Dispatch Opportunity'}
+                  description={act.fare ? String(act.fare) : ''}
+                  pinColor="#008751"
+                  onPress={() => handleSelectActivity(act)}
+                />
+              ))}
           </MapView>
         ) : (
           <OpenStreetMap
@@ -835,7 +1268,7 @@ export default function NaijaDriverHomeScreen({ navigation }) {
             userLocation={driverCoord}
             driverCoord={driverCoord}
             driverName={user?.name || 'Active Driver Partner'}
-            nearbyJobs={nearbyActivities}
+            nearbyJobs={activeTrip ? [] : nearbyActivities}
             onJobSelect={handleSelectActivity}
             isDark={isDark}
             interactive={true}
@@ -843,33 +1276,106 @@ export default function NaijaDriverHomeScreen({ navigation }) {
         )}
       </View>
 
-      {/* 2. FLOATING ONLINE/OFFLINE PILL (TOP LEFT - FULLY PRESERVED WITH ITS FLOATING BACKGROUND) */}
-      <View 
-        style={[
-          styles.floatingOnlineContainer,
-          { top: Math.max(insets.top + 8, 14) },
-          !isDark && {
-            backgroundColor: '#ffffff',
-            borderColor: '#e2e8f0',
-            shadowColor: '#64748b',
-          }
-        ]}
-      >
-        <TouchableOpacity
-          onPress={handleToggleOnline}
-          style={[
-            styles.onlineBtn,
-            isOnline ? styles.onlineBtnActive : styles.onlineBtnInactive,
-            !isDark && { backgroundColor: isOnline ? '#ecfdf5' : '#fff1f2' }
-          ]}
-          activeOpacity={0.8}
+      {/* 2B. ACTIVE TRIP IN-APP NAVIGATION & PROGRESS BAR HUD (TOP) */}
+      {activeTrip && (
+        <View
+          style={{
+            position: 'absolute',
+            top: insets.top + 8,
+            left: 14,
+            right: 14,
+            backgroundColor: isDark ? 'rgba(15, 23, 42, 0.96)' : 'rgba(255, 255, 255, 0.98)',
+            borderColor: '#10b981',
+            borderWidth: 1.5,
+            borderRadius: 18,
+            padding: 12,
+            zIndex: 950,
+            shadowColor: '#000',
+            shadowOffset: { width: 0, height: 4 },
+            shadowOpacity: 0.3,
+            shadowRadius: 8,
+            elevation: 12,
+          }}
         >
-          <View style={[styles.statusDot, { backgroundColor: isOnline ? '#10b981' : '#f43f5e' }]} />
-          <Text style={[styles.statusText, { color: isOnline ? '#059669' : '#e11d48' }]}>
-            {isOnline ? 'ONLINE' : 'OFFLINE'}
+          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+              <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: '#10b981', marginRight: 6 }} />
+              <Text style={{ color: '#10b981', fontSize: 11, fontWeight: '800', letterSpacing: 0.5 }}>
+                {activeTrip.status === 'in_progress'
+                  ? 'TRIP IN PROGRESS 🚗'
+                  : (activeTrip.status === 'arrived' ? 'ARRIVED AT PICKUP 📍' : 'EN ROUTE TO PICKUP 🧭')}
+              </Text>
+            </View>
+            <Text style={{ color: isDark ? '#f8fafc' : '#0f172a', fontSize: 13, fontWeight: '800' }}>
+              {currentDistanceKm} km • ~{currentEtaMins} mins
+            </Text>
+          </View>
+
+          <Text
+            style={{
+              color: isDark ? '#ffffff' : '#0f172a',
+              fontSize: 14,
+              fontWeight: '700',
+              marginBottom: 8,
+            }}
+            numberOfLines={1}
+          >
+            {activeTrip.status === 'in_progress'
+              ? `Heading to: ${activeTrip.dropoffLocation}`
+              : `Pickup: ${activeTrip.riderName} (${activeTrip.pickupLocation})`}
           </Text>
-        </TouchableOpacity>
-      </View>
+
+          {/* Real-time Percentage Progress Bar */}
+          <View style={{ width: '100%', height: 7, backgroundColor: isDark ? '#334155' : '#e2e8f0', borderRadius: 4, overflow: 'hidden', marginBottom: 4 }}>
+            <View
+              style={{
+                width: `${progressPercent}%`,
+                height: '100%',
+                backgroundColor: '#10b981',
+                borderRadius: 4,
+              }}
+            />
+          </View>
+          <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+            <Text style={{ color: isDark ? '#94a3b8' : '#64748b', fontSize: 10, fontWeight: '600' }}>
+              Navigation Progress
+            </Text>
+            <Text style={{ color: '#10b981', fontSize: 11, fontWeight: '800' }}>
+              {progressPercent}% to {activeTrip.status === 'in_progress' ? 'Destination' : 'Pickup'}
+            </Text>
+          </View>
+        </View>
+      )}
+
+      {/* 2. FLOATING ONLINE/OFFLINE PILL (TOP LEFT) */}
+      {!activeTrip && (
+        <View 
+          style={[
+            styles.floatingOnlineContainer,
+            { top: Math.max(insets.top + 8, 14) },
+            !isDark && {
+              backgroundColor: '#ffffff',
+              borderColor: '#e2e8f0',
+              shadowColor: '#64748b',
+            }
+          ]}
+        >
+          <TouchableOpacity
+            onPress={handleToggleOnline}
+            style={[
+              styles.onlineBtn,
+              isOnline ? styles.onlineBtnActive : styles.onlineBtnInactive,
+              !isDark && { backgroundColor: isOnline ? '#ecfdf5' : '#fff1f2' }
+            ]}
+            activeOpacity={0.8}
+          >
+            <View style={[styles.statusDot, { backgroundColor: isOnline ? '#10b981' : '#f43f5e' }]} />
+            <Text style={[styles.statusText, { color: isOnline ? '#059669' : '#e11d48' }]}>
+              {isOnline ? 'ONLINE' : 'OFFLINE'}
+            </Text>
+          </TouchableOpacity>
+        </View>
+      )}
 
       {/* AUTO-CONNECTED DISTANCE NOTICE (TEMPORARY FLOATING TOAST) */}
       {autoConnectedNotice && (
@@ -886,10 +1392,13 @@ export default function NaijaDriverHomeScreen({ navigation }) {
         </View>
       )}
 
-      {/* 3. FLOATING MAP UTILITY BUTTONS (TOP RIGHT: LOCATE, CALENDAR, HIRE) */}
+      {/* 3. FLOATING MAP UTILITY BUTTONS (TOP RIGHT: LOCATE, CALENDAR, JOBS) */}
       <View style={[styles.mapToolsContainer, { top: Math.max(insets.top + 8, 14) }]}>
         <TouchableOpacity 
-          onPress={handleRecenterMap}
+          onPress={() => {
+            handleRecenterMap();
+            loadNearbyActivities(driverCoord);
+          }}
           style={[
             styles.mapToolBtn,
             !isDark && { backgroundColor: '#ffffff', borderColor: '#e2e8f0' }
@@ -920,7 +1429,346 @@ export default function NaijaDriverHomeScreen({ navigation }) {
         >
           <Ionicons name="briefcase-outline" size={18} color={isDark ? "#00e588" : "#059669"} />
         </TouchableOpacity>
+
+        {/* 4. MY DESTINATION (BELOW JOBS ICON) */}
+        <TouchableOpacity 
+          onPress={() => {
+            setInputDestination(destinationAddress);
+            setDestinationModalVisible(true);
+          }}
+          style={[
+            styles.mapToolBtn, 
+            { marginTop: 8 },
+            destinationActive && { 
+              backgroundColor: isDark ? 'rgba(0, 229, 136, 0.22)' : 'rgba(5, 150, 105, 0.15)',
+              borderColor: isDark ? '#00e588' : '#059669',
+              borderWidth: 1.5,
+            },
+            !isDark && !destinationActive && { backgroundColor: '#ffffff', borderColor: '#e2e8f0' }
+          ]}
+          activeOpacity={0.7}
+        >
+          <Ionicons 
+            name={destinationActive ? "navigate-circle" : "navigate-circle-outline"} 
+            size={20} 
+            color={destinationActive ? (isDark ? "#00e588" : "#059669") : (isDark ? "#94a3b8" : "#64748b")} 
+          />
+        </TouchableOpacity>
       </View>
+
+      {/* 2B. ACTIVE DESTINATION CORRIDOR PILL */}
+      {destinationActive && !!destinationAddress && (
+        <View 
+          style={{
+            position: 'absolute',
+            top: Math.max(insets.top + 52, 60),
+            left: 14,
+            right: 82,
+            zIndex: 30,
+            backgroundColor: isDark ? 'rgba(15, 23, 42, 0.95)' : 'rgba(255, 255, 255, 0.98)',
+            borderColor: isDark ? '#00e588' : '#059669',
+            borderWidth: 1,
+            borderRadius: 14,
+            paddingVertical: 7,
+            paddingHorizontal: 12,
+            flexDirection: 'row',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            shadowColor: '#000',
+            shadowOffset: { width: 0, height: 2 },
+            shadowOpacity: 0.15,
+            shadowRadius: 4,
+            elevation: 4
+          }}
+        >
+          <View style={{ flexDirection: 'row', alignItems: 'center', flex: 1, marginRight: 8 }}>
+            <Ionicons name="navigate-circle" size={16} color={isDark ? "#00e588" : "#059669"} style={{ marginRight: 6 }} />
+            <Text style={{ color: isDark ? '#ffffff' : '#0f172a', fontSize: 12, fontWeight: '700' }} numberOfLines={1}>
+              Heading: <Text style={{ color: isDark ? '#00e588' : '#059669' }}>{destinationAddress}</Text>
+            </Text>
+          </View>
+          <TouchableOpacity 
+            onPress={handleClearDestination}
+            style={{ 
+              backgroundColor: isDark ? 'rgba(239, 68, 68, 0.15)' : 'rgba(239, 68, 68, 0.1)',
+              paddingHorizontal: 8,
+              paddingVertical: 3,
+              borderRadius: 8
+            }}
+          >
+            <Text style={{ color: '#ef4444', fontSize: 11, fontWeight: '700' }}>Clear</Text>
+          </TouchableOpacity>
+        </View>
+      )}
+
+      {/* 3B. IDLE PARTNER STATUS & LIVE RIDE DISPATCH HUD CARD */}
+      {!activeRequest && !activeTrip && (
+        <View
+          style={{
+            position: 'absolute',
+            left: 14,
+            right: 82,
+            bottom: Math.max(insets.bottom + 14, 18),
+            backgroundColor: isDark ? 'rgba(15, 23, 42, 0.95)' : 'rgba(255, 255, 255, 0.96)',
+            borderColor: isDark ? '#1e293b' : '#e2e8f0',
+            borderWidth: 1,
+            borderRadius: 20,
+            padding: 13,
+            zIndex: 900,
+            elevation: 15,
+          }}
+        >
+          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', flex: 1, marginRight: 6 }}>
+              <View
+                style={{
+                  width: 8,
+                  height: 8,
+                  borderRadius: 4,
+                  backgroundColor: isOnline ? '#10b981' : '#f43f5e',
+                  marginRight: 7,
+                }}
+              />
+              <Text
+                style={{
+                  color: isDark ? '#ffffff' : '#0f172a',
+                  fontSize: 13,
+                  fontWeight: '700',
+                  flexShrink: 1,
+                }}
+                numberOfLines={1}
+              >
+                {isOnline
+                  ? (driver?.has_vehicle === false || driver?.service_mode === 'driver_only'
+                      ? 'Online • Ready for Hire'
+                      : (driver?.service_mode === 'driver_with_vehicle'
+                          ? 'Online • Ready for Rides'
+                          : 'Online • Ready for Rides & Hire'))
+                  : 'Offline • Tap to Go Online'}
+              </Text>
+            </View>
+            <TouchableOpacity
+              onPress={() => {
+                loadNearbyActivities(driverCoord);
+                if (nearbyActivities.length > 0) {
+                  handleSelectActivity(nearbyActivities[0]);
+                } else {
+                  navigation.navigate('Jobs');
+                }
+              }}
+              style={{
+                backgroundColor: isDark ? 'rgba(0, 229, 136, 0.15)' : '#ecfdf5',
+                paddingHorizontal: 9,
+                paddingVertical: 4,
+                borderRadius: 10,
+              }}
+            >
+              <Text style={{ color: isDark ? '#00e588' : '#059669', fontSize: 11, fontWeight: '700' }}>
+                {driver?.has_vehicle === false || driver?.service_mode === 'driver_only'
+                  ? `Hires (${nearbyActivities.length})`
+                  : `Trips (${nearbyActivities.length})`}
+              </Text>
+            </TouchableOpacity>
+          </View>
+          <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+            <Ionicons name="car-sport" size={13} color={isDark ? '#00e588' : '#059669'} style={{ marginRight: 5 }} />
+            <Text
+              style={{ color: isDark ? '#94a3b8' : '#64748b', fontSize: 11, flex: 1 }}
+              numberOfLines={1}
+            >
+              {driverLocationName} • Live dispatch & hire contracts in your city
+            </Text>
+          </View>
+        </View>
+      )}
+
+      {/* 3C. ACTIVE TRIP BOTTOM CONTROLS & RIDER INFO CARD */}
+      {activeTrip && (
+        <View
+          style={{
+            position: 'absolute',
+            left: 14,
+            right: 14,
+            bottom: Math.max(insets.bottom + 10, 16),
+            backgroundColor: isDark ? 'rgba(15, 23, 42, 0.98)' : 'rgba(255, 255, 255, 0.98)',
+            borderColor: isDark ? '#334155' : '#e2e8f0',
+            borderWidth: 1.5,
+            borderRadius: 22,
+            padding: 16,
+            zIndex: 960,
+            elevation: 16,
+            shadowColor: '#000',
+            shadowOffset: { width: 0, height: 6 },
+            shadowOpacity: 0.35,
+            shadowRadius: 10,
+          }}
+        >
+          {/* Rider profile row */}
+          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', flex: 1, marginRight: 10 }}>
+              {activeTrip.riderPhoto ? (
+                <Image
+                  source={{ uri: activeTrip.riderPhoto }}
+                  style={{ width: 44, height: 44, borderRadius: 22, marginRight: 10, borderWidth: 1.5, borderColor: '#10b981' }}
+                />
+              ) : (
+                <View
+                  style={{
+                    width: 44,
+                    height: 44,
+                    borderRadius: 22,
+                    backgroundColor: '#10b981',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    marginRight: 10,
+                  }}
+                >
+                  <Text style={{ color: '#ffffff', fontSize: 18, fontWeight: '800' }}>
+                    {(activeTrip.riderName || 'R')[0].toUpperCase()}
+                  </Text>
+                </View>
+              )}
+              <View style={{ flex: 1 }}>
+                <Text style={{ color: isDark ? '#ffffff' : '#0f172a', fontSize: 15, fontWeight: '800' }} numberOfLines={1}>
+                  {activeTrip.riderName}
+                </Text>
+                <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: 2 }}>
+                  <Ionicons name="star" size={13} color="#f59e0b" style={{ marginRight: 3 }} />
+                  <Text style={{ color: isDark ? '#94a3b8' : '#64748b', fontSize: 12, fontWeight: '600' }}>
+                    5.0 Verified Rider • 0% Commission
+                  </Text>
+                </View>
+              </View>
+            </View>
+
+            {/* Quick Call Button */}
+            {activeTrip.riderPhone ? (
+              <TouchableOpacity
+                onPress={() => Linking.openURL(`tel:${activeTrip.riderPhone}`).catch(() => {})}
+                style={{
+                  width: 40,
+                  height: 40,
+                  borderRadius: 20,
+                  backgroundColor: '#10b981',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                }}
+              >
+                <Ionicons name="call" size={18} color="#ffffff" />
+              </TouchableOpacity>
+            ) : null}
+          </View>
+
+          {/* Locations & Fare details */}
+          <View
+            style={{
+              backgroundColor: isDark ? '#1e293b' : '#f8fafc',
+              borderRadius: 14,
+              padding: 10,
+              marginBottom: 12,
+            }}
+          >
+            <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 6 }}>
+              <Ionicons name="radio-button-on" size={14} color="#10b981" style={{ marginRight: 6 }} />
+              <Text style={{ color: isDark ? '#cbd5e1' : '#475569', fontSize: 12, flex: 1 }} numberOfLines={1}>
+                {activeTrip.pickupLocation}
+              </Text>
+            </View>
+            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', flex: 1, marginRight: 8 }}>
+                <Ionicons name="location" size={14} color="#f59e0b" style={{ marginRight: 6 }} />
+                <Text style={{ color: isDark ? '#cbd5e1' : '#475569', fontSize: 12, flex: 1 }} numberOfLines={1}>
+                  {activeTrip.dropoffLocation}
+                </Text>
+              </View>
+              <Text style={{ color: '#10b981', fontSize: 14, fontWeight: '800' }}>
+                ₦{Number(activeTrip.fare).toLocaleString()}
+              </Text>
+            </View>
+          </View>
+
+          {/* Trip Main Action Button */}
+          {activeTrip.status === 'accepted' && (
+            <TouchableOpacity
+              onPress={handleDriverArrived}
+              style={{
+                backgroundColor: '#10b981',
+                paddingVertical: 13,
+                borderRadius: 14,
+                alignItems: 'center',
+                justifyContent: 'center',
+                marginBottom: 8,
+              }}
+            >
+              <Text style={{ color: '#ffffff', fontSize: 15, fontWeight: '800' }}>
+                📍 I HAVE ARRIVED AT PICKUP
+              </Text>
+            </TouchableOpacity>
+          )}
+
+          {activeTrip.status === 'arrived' && (
+            <TouchableOpacity
+              onPress={handleStartTrip}
+              style={{
+                backgroundColor: '#3b82f6',
+                paddingVertical: 13,
+                borderRadius: 14,
+                alignItems: 'center',
+                justifyContent: 'center',
+                marginBottom: 8,
+              }}
+            >
+              <Text style={{ color: '#ffffff', fontSize: 15, fontWeight: '800' }}>
+                🚀 START TRIP TO DESTINATION
+              </Text>
+            </TouchableOpacity>
+          )}
+
+          {activeTrip.status === 'in_progress' && (
+            <TouchableOpacity
+              onPress={handleCompleteTrip}
+              style={{
+                backgroundColor: '#059669',
+                paddingVertical: 13,
+                borderRadius: 14,
+                alignItems: 'center',
+                justifyContent: 'center',
+                marginBottom: 8,
+              }}
+            >
+              <Text style={{ color: '#ffffff', fontSize: 15, fontWeight: '800' }}>
+                🏁 COMPLETE TRIP (COLLECT ₦{Number(activeTrip.fare).toLocaleString()})
+              </Text>
+            </TouchableOpacity>
+          )}
+
+          {/* Secondary Actions: External Map & Cancel */}
+          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 2 }}>
+            <TouchableOpacity
+              onPress={handleOpenExternalNavigation}
+              style={{
+                flexDirection: 'row',
+                alignItems: 'center',
+                paddingVertical: 6,
+                paddingHorizontal: 10,
+                borderRadius: 8,
+                backgroundColor: isDark ? '#1e293b' : '#f1f5f9',
+              }}
+            >
+              <Ionicons name="navigate-outline" size={14} color={isDark ? '#94a3b8' : '#64748b'} style={{ marginRight: 4 }} />
+              <Text style={{ color: isDark ? '#94a3b8' : '#64748b', fontSize: 11, fontWeight: '600' }}>
+                Open in External Maps
+              </Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity onPress={handleCancelTrip} style={{ paddingVertical: 6, paddingHorizontal: 10 }}>
+              <Text style={{ color: '#ef4444', fontSize: 11, fontWeight: '700' }}>
+                Cancel Trip
+              </Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      )}
 
       {/* 4. DISPATCH OVERLAY CARD: Tailored Ride Offer (with car) or Chauffeur Job Offer (without car) */}
       {isOnline && activeRequest && (
@@ -1088,6 +1936,50 @@ export default function NaijaDriverHomeScreen({ navigation }) {
               </View>
             )}
 
+            {/* RIDER CABIN STANDARDS & ADHERENCE REQUIREMENTS */}
+            {activeRequest.standards && activeRequest.standards.length > 0 && (
+              <View 
+                style={{
+                  backgroundColor: isDark ? 'rgba(16, 185, 129, 0.08)' : '#f0fdf4',
+                  borderColor: isDark ? 'rgba(16, 185, 129, 0.3)' : '#bbf7d0',
+                  borderWidth: 1,
+                  borderRadius: 14,
+                  padding: 10,
+                  marginTop: 10,
+                  marginBottom: 8,
+                }}
+              >
+                <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 6 }}>
+                  <Ionicons name="sparkles" size={14} color="#10b981" style={{ marginRight: 6 }} />
+                  <Text style={{ color: isDark ? '#34d399' : '#059669', fontSize: 11, fontWeight: 'bold', letterSpacing: 0.5 }}>
+                    RIDER CABIN STANDARDS (ADHERENCE REQUIRED)
+                  </Text>
+                </View>
+                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginBottom: 6 }}>
+                  {activeRequest.standards.map((std, sIdx) => (
+                    <View 
+                      key={sIdx}
+                      style={{
+                        backgroundColor: isDark ? 'rgba(15, 23, 42, 0.8)' : '#ffffff',
+                        borderColor: isDark ? 'rgba(16, 185, 129, 0.4)' : '#86efac',
+                        borderWidth: 1,
+                        paddingHorizontal: 8,
+                        paddingVertical: 3,
+                        borderRadius: 8,
+                      }}
+                    >
+                      <Text style={{ color: isDark ? '#ffffff' : '#0f172a', fontSize: 11, fontWeight: '700' }}>
+                        {std}
+                      </Text>
+                    </View>
+                  ))}
+                </View>
+                <Text style={{ color: isDark ? '#94a3b8' : '#475569', fontSize: 10, fontStyle: 'italic' }}>
+                  ✓ By accepting this dispatch, you pledge to fulfill these cabin comfort standards.
+                </Text>
+              </View>
+            )}
+
             {/* Quick Intelligence Badges aligned with Boost, Subscription & Fleet */}
             <View style={styles.tripPerksRow}>
               {activeRequest.boostLabel && (
@@ -1152,7 +2044,7 @@ export default function NaijaDriverHomeScreen({ navigation }) {
       )}
 
       {/* 5. FLOATING OGA RADIO WALKIE-TALKIE BUTTON - REDUCED COMPACT SIZE WITH SINGLE-TAP MUTE & DOUBLE-TAP CONSOLE */}
-      <View style={styles.ogaRadioAnchor}>
+      <View style={[styles.ogaRadioAnchor, { bottom: Math.max(insets.bottom + 16, 20) }]}>
         <Animated.View style={{ transform: [{ scale: pulseAnim }] }}>
           <TouchableOpacity
             activeOpacity={0.85}
@@ -1473,36 +2365,289 @@ export default function NaijaDriverHomeScreen({ navigation }) {
                   <Text style={{ color: isDark ? '#ffffff' : '#0f172a', fontSize: 13, fontWeight: 'normal', marginBottom: 8 }}>
                     Recent Voice Transmissions ({activeChannelInfo.name})
                   </Text>
-                  <ScrollView style={{ maxHeight: 110 }} showsVerticalScrollIndicator={false}>
-                    {recentChatter.map((chat, idx) => (
-                      <View 
-                        key={idx} 
-                        style={{
-                          backgroundColor: isDark ? '#090d16' : '#f8fafc',
-                          borderColor: isDark ? '#1e293b' : '#e2e8f0',
-                          borderWidth: 1,
-                          padding: 8,
-                          borderRadius: 12,
-                          marginBottom: 6
-                        }}
-                      >
-                        <View className="flex-row items-center justify-between mb-1">
-                          <Text style={{ color: '#00e588', fontSize: 11, fontWeight: 'normal' }}>
-                            {chat.driver} • <Text style={{ color: isDark ? '#94a3b8' : '#64748b' }}>{chat.location}</Text>
-                          </Text>
-                          <Text style={{ color: isDark ? '#64748b' : '#94a3b8', fontSize: 10, fontWeight: 'normal' }}>
-                            {chat.time_ago}
-                          </Text>
-                        </View>
-                        <Text style={{ color: isDark ? '#cbd5e1' : '#334155', fontSize: 11, fontWeight: 'normal' }}>
-                          "{chat.message}"
+                  <ScrollView style={{ maxHeight: 130 }} showsVerticalScrollIndicator={false}>
+                    {recentChatter.length === 0 ? (
+                      <View className="py-4 items-center justify-center">
+                        <Text style={{ color: isDark ? '#64748b' : '#94a3b8', fontSize: 11 }}>
+                          No recent voice bursts on this channel yet. Hold PTT to transmit.
                         </Text>
                       </View>
-                    ))}
+                    ) : (
+                      recentChatter.map((chat, idx) => (
+                        <View 
+                          key={chat.id || idx} 
+                          style={{
+                            backgroundColor: isDark ? '#090d16' : '#f8fafc',
+                            borderColor: playingMessageId === chat.id ? '#00e588' : (isDark ? '#1e293b' : '#e2e8f0'),
+                            borderWidth: 1,
+                            padding: 10,
+                            borderRadius: 14,
+                            marginBottom: 8
+                          }}
+                        >
+                          <View className="flex-row items-center justify-between mb-1.5">
+                            <View className="flex-row items-center flex-1 mr-2">
+                              <Ionicons name="radio" size={13} color="#00e588" style={{ marginRight: 5 }} />
+                              <Text style={{ color: '#00e588', fontSize: 11, fontWeight: 'bold' }} numberOfLines={1}>
+                                {chat.driver} {chat.driver_vehicle ? `(${chat.driver_vehicle})` : ''} • <Text style={{ color: isDark ? '#94a3b8' : '#64748b', fontWeight: 'normal' }}>{chat.location}</Text>
+                              </Text>
+                            </View>
+                            <Text style={{ color: isDark ? '#64748b' : '#94a3b8', fontSize: 10 }}>
+                              {chat.time_ago}
+                            </Text>
+                          </View>
+
+                          <View className="flex-row items-center justify-between">
+                            <Text style={{ color: isDark ? '#cbd5e1' : '#334155', fontSize: 11, flex: 1, marginRight: 8 }}>
+                              {chat.message || 'Voice burst transmission'}
+                            </Text>
+                            {chat.audio_url && (
+                              <TouchableOpacity
+                                onPress={() => handlePlayAudio(chat)}
+                                style={{
+                                  backgroundColor: playingMessageId === chat.id ? '#00e588' : 'rgba(0, 229, 136, 0.15)',
+                                  borderColor: '#00e588',
+                                  borderWidth: 1,
+                                  borderRadius: 12,
+                                  paddingHorizontal: 8,
+                                  paddingVertical: 4,
+                                  flexDirection: 'row',
+                                  alignItems: 'center'
+                                }}
+                              >
+                                <Ionicons 
+                                  name={playingMessageId === chat.id ? "stop" : "play"} 
+                                  size={12} 
+                                  color={playingMessageId === chat.id ? '#02241b' : '#00e588'} 
+                                  style={{ marginRight: 4 }} 
+                                />
+                                <Text style={{ color: playingMessageId === chat.id ? '#02241b' : '#00e588', fontSize: 10, fontWeight: 'bold' }}>
+                                  {playingMessageId === chat.id ? 'Playing' : (chat.duration_text || 'Listen')}
+                                </Text>
+                              </TouchableOpacity>
+                            )}
+                          </View>
+                        </View>
+                      ))
+                    )}
                   </ScrollView>
                 </View>
               </View>
             </Modal>
+      {/* MODAL: MY DESTINATION CORRIDOR */}
+      <Modal
+        visible={destinationModalVisible}
+        animationType="slide"
+        transparent={true}
+        onRequestClose={() => setDestinationModalVisible(false)}
+      >
+        <View style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.65)', justifyContent: 'flex-end', paddingBottom: Math.max(insets.bottom, 20) + 10 }}>
+          <View 
+            style={{
+              backgroundColor: isDark ? '#0f172a' : '#ffffff',
+              borderTopLeftRadius: 28,
+              borderTopRightRadius: 28,
+              padding: 24,
+              borderColor: isDark ? '#1e293b' : '#e2e8f0',
+              borderWidth: 1,
+              shadowColor: '#000',
+              shadowOffset: { width: 0, height: -3 },
+              shadowOpacity: 0.25,
+              shadowRadius: 8,
+              elevation: 10
+            }}
+          >
+            {/* Header */}
+            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 14 }}>
+              <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+                <View 
+                  style={{
+                    width: 36,
+                    height: 36,
+                    borderRadius: 18,
+                    backgroundColor: isDark ? 'rgba(0, 229, 136, 0.15)' : 'rgba(5, 150, 105, 0.1)',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    marginRight: 10
+                  }}
+                >
+                  <Ionicons name="navigate-circle" size={22} color={isDark ? "#00e588" : "#059669"} />
+                </View>
+                <View>
+                  <Text style={{ color: isDark ? '#ffffff' : '#0f172a', fontSize: 17, fontWeight: '800' }}>
+                    My Destination
+                  </Text>
+                  <Text style={{ color: isDark ? '#94a3b8' : '#64748b', fontSize: 11, fontWeight: '500' }}>
+                    Match only trips heading your direction
+                  </Text>
+                </View>
+              </View>
+              <TouchableOpacity 
+                onPress={() => setDestinationModalVisible(false)}
+                style={{
+                  width: 32,
+                  height: 32,
+                  borderRadius: 16,
+                  backgroundColor: isDark ? '#1e293b' : '#f1f5f9',
+                  alignItems: 'center',
+                  justifyContent: 'center'
+                }}
+              >
+                <Ionicons name="close" size={18} color={isDark ? '#94a3b8' : '#64748b'} />
+              </TouchableOpacity>
+            </View>
+
+            {/* Status indicator */}
+            <View 
+              style={{
+                backgroundColor: destinationActive 
+                  ? (isDark ? 'rgba(0, 229, 136, 0.12)' : 'rgba(5, 150, 105, 0.08)')
+                  : (isDark ? '#1e293b' : '#f8fafc'),
+                borderColor: destinationActive ? (isDark ? '#00e588' : '#059669') : (isDark ? '#334155' : '#cbd5e1'),
+                borderWidth: 1,
+                borderRadius: 14,
+                padding: 12,
+                flexDirection: 'row',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                marginBottom: 16
+              }}
+            >
+              <View style={{ flexDirection: 'row', alignItems: 'center', flex: 1, marginRight: 10 }}>
+                <View 
+                  style={{
+                    width: 8,
+                    height: 8,
+                    borderRadius: 4,
+                    backgroundColor: destinationActive ? '#10b981' : '#94a3b8',
+                    marginRight: 8
+                  }} 
+                />
+                <Text style={{ color: isDark ? '#ffffff' : '#0f172a', fontSize: 13, fontWeight: '700' }}>
+                  {destinationActive ? 'Destination Filter Active' : 'Filter Disabled (Normal Dispatch)'}
+                </Text>
+              </View>
+              {destinationActive && (
+                <TouchableOpacity 
+                  onPress={handleClearDestination}
+                  style={{
+                    backgroundColor: '#ef4444',
+                    paddingHorizontal: 10,
+                    paddingVertical: 5,
+                    borderRadius: 8
+                  }}
+                >
+                  <Text style={{ color: '#ffffff', fontSize: 11, fontWeight: '700' }}>Turn Off</Text>
+                </TouchableOpacity>
+              )}
+            </View>
+
+            {/* Destination Address Input */}
+            <Text style={{ color: isDark ? '#cbd5e1' : '#475569', fontSize: 12, fontWeight: '700', marginBottom: 6, textTransform: 'uppercase' }}>
+              Destination Area / Landmark
+            </Text>
+            <View 
+              style={{
+                flexDirection: 'row',
+                alignItems: 'center',
+                backgroundColor: isDark ? '#1e293b' : '#f8fafc',
+                borderColor: isDark ? '#334155' : '#cbd5e1',
+                borderWidth: 1,
+                borderRadius: 14,
+                paddingHorizontal: 12,
+                marginBottom: 14
+              }}
+            >
+              <Ionicons name="location-outline" size={18} color={isDark ? '#00e588' : '#059669'} style={{ marginRight: 8 }} />
+              <TextInput 
+                value={inputDestination}
+                onChangeText={setInputDestination}
+                placeholder="e.g. Ikeja, Lagos Mainland, Airport"
+                placeholderTextColor={isDark ? '#64748b' : '#94a3b8'}
+                style={{
+                  flex: 1,
+                  color: isDark ? '#ffffff' : '#0f172a',
+                  fontSize: 14,
+                  paddingVertical: 12,
+                  fontWeight: '600'
+                }}
+              />
+              {!!inputDestination && (
+                <TouchableOpacity onPress={() => setInputDestination('')}>
+                  <Ionicons name="close-circle" size={16} color={isDark ? '#64748b' : '#94a3b8'} />
+                </TouchableOpacity>
+              )}
+            </View>
+
+            {/* Quick Corridors — from this driver's own location history */}
+            {corridorPresets.length > 0 && (
+              <>
+                <Text style={{ color: isDark ? '#94a3b8' : '#64748b', fontSize: 11, fontWeight: '600', marginBottom: 8, textTransform: 'uppercase' }}>
+                  Your Frequent Destinations
+                </Text>
+                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginBottom: 18 }}>
+                  {corridorPresets.map((p) => (
+                    <TouchableOpacity
+                      key={p.address}
+                      onPress={() => setInputDestination(p.address)}
+                      style={{
+                        backgroundColor: isDark ? '#1e293b' : '#f1f5f9',
+                        borderColor: inputDestination === p.address ? (isDark ? '#00e588' : '#059669') : (isDark ? '#334155' : '#e2e8f0'),
+                        borderWidth: 1,
+                        paddingHorizontal: 10,
+                        paddingVertical: 6,
+                        borderRadius: 10
+                      }}
+                    >
+                      <Text style={{ color: isDark ? '#e2e8f0' : '#334155', fontSize: 11, fontWeight: '600' }} numberOfLines={1}>
+                        📍 {p.address}
+                      </Text>
+                    </TouchableOpacity>
+                  ))}
+                </View>
+              </>
+            )}
+
+            {/* Action Buttons */}
+            <View style={{ flexDirection: 'row', gap: 10 }}>
+              <TouchableOpacity 
+                onPress={() => handleToggleDestination(true)}
+                style={{
+                  flex: 1,
+                  backgroundColor: isDark ? '#00e588' : '#059669',
+                  paddingVertical: 14,
+                  borderRadius: 14,
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  shadowColor: '#00e588',
+                  shadowOffset: { width: 0, height: 2 },
+                  shadowOpacity: 0.3,
+                  shadowRadius: 4,
+                  elevation: 3
+                }}
+              >
+                <Text style={{ color: isDark ? '#090d16' : '#ffffff', fontSize: 14, fontWeight: '800', textTransform: 'uppercase', letterSpacing: 0.5 }}>
+                  Set & Activate Destination
+                </Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
+      {driverEligibility && (
+        <View style={{ paddingHorizontal: 16, paddingBottom: 8 }}>
+          <QualificationProgressCard
+            partnerStage={driverEligibility.partner_stage}
+            blockingReasons={driverEligibility.blocking_reasons || []}
+            loading={eligibilityLoading}
+            error={eligibilityError}
+            onRetry={loadDriverEligibility}
+            onCompleteNextRequirement={() => navigation.navigate('DriverApplicationReview')}
+          />
+        </View>
+      )}
+
     </SafeAreaView>
   );
 }

@@ -10,7 +10,10 @@ import {
   Users,
   X,
   Loader2,
-  Phone
+  Phone,
+  Car,
+  Briefcase,
+  Zap
 } from 'lucide-react';
 import { adminService } from '../../api/admin';
 
@@ -19,7 +22,7 @@ function SubscriptionPlans() {
 
   const [plans, setPlans] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [activeTab, setActiveTab] = useState('employer');
+  const [activeTab, setActiveTab] = useState('employer'); // 'employer' | 'with_car' | 'without_car'
   
   // Settings State
   const [generalSettings, setGeneralSettings] = useState(null);
@@ -36,6 +39,7 @@ function SubscriptionPlans() {
     name: '',
     price: '',
     period: 'Monthly',
+    driver_category: '',
     limits: '',
     status: 'active',
     isPopular: false,
@@ -64,7 +68,17 @@ function SubscriptionPlans() {
   const loadPlans = async () => {
     setLoading(true);
     try {
-      const response = await adminService.getSubscriptionPlans(activeTab);
+      let role = 'employer';
+      let category = '';
+      if (activeTab === 'with_car') {
+        role = 'operative';
+        category = 'with_car';
+      } else if (activeTab === 'without_car') {
+        role = 'operative';
+        category = 'without_car';
+      }
+
+      const response = await adminService.getSubscriptionPlans(role, category);
       if (response.status === 'success') {
         setPlans(response.data);
       }
@@ -82,9 +96,10 @@ function SubscriptionPlans() {
         name: plan.name,
         price: plan.price,
         period: plan.period,
+        driver_category: plan.driver_category || (activeTab === 'employer' ? '' : activeTab),
         limits: plan.limits || '',
         status: plan.status,
-        isPopular: plan.isPopular,
+        isPopular: Boolean(plan.isPopular),
         features: plan.features && plan.features.length ? plan.features : ['']
       });
     } else {
@@ -92,8 +107,9 @@ function SubscriptionPlans() {
       setFormData({
         name: '',
         price: '',
-        period: 'Monthly',
-        limits: '',
+        period: activeTab === 'employer' ? 'Monthly' : 'Weekly',
+        driver_category: activeTab === 'employer' ? '' : activeTab,
+        limits: activeTab === 'with_car' ? '7 Days Unlimited Dispatch' : activeTab === 'without_car' ? '7 Days Priority Access' : '5 Standard Operatives Only',
         status: 'active',
         isPopular: false,
         features: ['']
@@ -126,10 +142,13 @@ function SubscriptionPlans() {
     e.preventDefault();
     setIsSaving(true);
     try {
-      // Clean up empty features
+      const targetRole = activeTab === 'employer' ? 'employer' : 'operative';
+      const category = activeTab === 'employer' ? null : (formData.driver_category || activeTab);
+
       const cleanedData = {
         ...formData,
-        target_role: activeTab,
+        target_role: targetRole,
+        driver_category: category,
         features: formData.features.filter(f => f.trim() !== '')
       };
 
@@ -186,7 +205,7 @@ function SubscriptionPlans() {
             <button onClick={() => setSidebarOpen(true)} className="lg:hidden text-slate-400 hover:text-white">
               <Menu className="w-6 h-6" />
             </button>
-            <h1 className="text-xl font-bold text-white hidden sm:block">Tier Configuration</h1>
+            <h1 className="text-xl font-bold text-white hidden sm:block">Tier & Subscription Alignment</h1>
           </div>
         </header>
 
@@ -195,27 +214,28 @@ function SubscriptionPlans() {
           <div className="flex flex-col sm:flex-row justify-between sm:items-center gap-4 mb-6">
             <div>
               <h1 className="text-2xl font-black text-white flex items-center gap-2">
-                <ShieldCheck className="text-brandMint" /> Plan Configurations
+                <ShieldCheck className="text-brandMint" /> Subscription Plans & Pricing
               </h1>
-              <p className="text-slate-400 mt-1">Configure pricing and access tiers for your platform users.</p>
+              <p className="text-slate-400 mt-1">Configure pricing, 0% commission passes, and access tiers synchronized with the mobile app.</p>
             </div>
             <button 
               onClick={() => handleOpenModal()}
               className="flex items-center justify-center gap-2 bg-brandMint text-corporateNavy hover:bg-emerald-400 px-5 py-2.5 rounded-xl font-bold uppercase tracking-wider text-sm transition-colors shrink-0"
             >
-              <Plus size={18} /> Add New Tier
+              <Plus size={18} /> Add New Plan
             </button>
           </div>
 
+          {/* Hotline Settings Banner */}
           <div className="mb-8 bg-gradient-to-r from-corporateNavy to-slate-900 border border-brandMint/20 rounded-2xl p-6 shadow-lg flex flex-col sm:flex-row items-start sm:items-center justify-between gap-6 relative overflow-hidden">
             <div className="absolute top-0 right-0 p-16 bg-brandMint/5 rounded-full blur-3xl -mr-10 -mt-10"></div>
             <div className="relative z-10">
               <h3 className="text-lg font-bold text-white flex items-center gap-2 mb-2">
                 <Phone className="text-brandMint" size={20} />
-                Global Customer Care Numbers
+                Global Customer Care Hotlines
               </h3>
               <p className="text-slate-400 text-sm max-w-xl">
-                These hotlines are actively displayed on the frontend widget for users seeking immediate assistance with their subscriptions or onboarding.
+                Hotlines actively displayed on mobile app screens and frontend dialogs for drivers and hirers needing subscription or payment assistance.
               </p>
               <div className="flex flex-wrap gap-4 mt-5">
                 {(generalSettings?.customerCareNumbers || ['+234 (0) 800 000 0000', '+234 (0) 800 000 0001']).map((num, idx) => (
@@ -236,106 +256,150 @@ function SubscriptionPlans() {
             </div>
           </div>
 
-          <div className="flex items-center gap-4 border-b border-slate-800 mb-8 pb-2">
+          {/* Navigation Tabs - Exactly aligned with Mobile App Categories */}
+          <div className="flex items-center gap-2 border-b border-slate-800 mb-8 pb-2 overflow-x-auto">
             <button 
               onClick={() => setActiveTab('employer')}
-              className={`pb-2 px-4 text-sm font-bold uppercase tracking-wider transition-colors border-b-2 ${activeTab === 'employer' ? 'border-brandMint text-brandMint' : 'border-transparent text-slate-500 hover:text-slate-300'}`}
+              className={`pb-2 px-4 text-sm font-bold uppercase tracking-wider transition-colors border-b-2 flex items-center gap-2 shrink-0 ${activeTab === 'employer' ? 'border-brandMint text-brandMint' : 'border-transparent text-slate-500 hover:text-slate-300'}`}
             >
-              Employer Tiers
+              <Briefcase size={16} /> Employer Access Tiers
             </button>
             <button 
-              onClick={() => setActiveTab('operative')}
-              className={`pb-2 px-4 text-sm font-bold uppercase tracking-wider transition-colors border-b-2 ${activeTab === 'operative' ? 'border-brandMint text-brandMint' : 'border-transparent text-slate-500 hover:text-slate-300'}`}
+              onClick={() => setActiveTab('with_car')}
+              className={`pb-2 px-4 text-sm font-bold uppercase tracking-wider transition-colors border-b-2 flex items-center gap-2 shrink-0 ${activeTab === 'with_car' ? 'border-brandMint text-brandMint' : 'border-transparent text-slate-500 hover:text-slate-300'}`}
             >
-              Operative Tiers
+              <Car size={16} /> Drivers With Car
+            </button>
+            <button 
+              onClick={() => setActiveTab('without_car')}
+              className={`pb-2 px-4 text-sm font-bold uppercase tracking-wider transition-colors border-b-2 flex items-center gap-2 shrink-0 ${activeTab === 'without_car' ? 'border-brandMint text-brandMint' : 'border-transparent text-slate-500 hover:text-slate-300'}`}
+            >
+              <Users size={16} /> Personal Drivers (Without Car)
             </button>
           </div>
+
+          {loading && (
+            <div className="flex justify-center items-center py-20">
+              <Loader2 className="w-8 h-8 text-brandMint animate-spin" />
+            </div>
+          )}
 
           {plans.length === 0 && !loading && (
             <div className="text-center py-12 bg-slate-900 rounded-2xl border border-slate-800">
               <ShieldCheck className="w-16 h-16 text-slate-700 mx-auto mb-4" />
               <h3 className="text-xl font-bold text-white mb-2">No Plans Configured</h3>
-              <p className="text-slate-400">Click "Add New Tier" to create your first subscription plan.</p>
+              <p className="text-slate-400">Click "Add New Plan" to configure pricing for this category.</p>
             </div>
           )}
 
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8">
-            {plans.map((plan) => (
-              <div key={plan.id} className={`bg-slate-900 border rounded-2xl p-6 relative flex flex-col ${
-                plan.isPopular ? 'border-brandMint shadow-[0_0_30px_rgba(28,209,136,0.1)]' : 'border-slate-800'
-              }`}>
-                {plan.isPopular && (
-                  <div className="absolute top-0 right-0 bg-brandMint text-corporateNavy text-[10px] font-bold uppercase tracking-widest px-3 py-1 rounded-bl-xl rounded-tr-xl">
-                    Most Popular
-                  </div>
-                )}
-                
-                <div className="mb-6">
-                  <h3 className="text-xl font-black text-white">{plan.name}</h3>
-                  <div className="mt-4 flex items-baseline gap-2">
-                    <span className="text-3xl font-black text-brandMint">{plan.price}</span>
-                    <span className="text-sm text-slate-500 font-bold uppercase">/{plan.period}</span>
-                  </div>
-                  <div className="mt-2 flex items-center gap-2 bg-slate-950 p-2 rounded-lg border border-slate-800">
-                    <Users className="text-blue-400" size={16} />
-                    <span className="text-sm font-bold text-slate-300">Limit: {plan.limits || 'None'}</span>
-                  </div>
-                </div>
+          {!loading && (
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
+              {plans.map((plan) => (
+                <div key={plan.id} className={`bg-slate-900 border rounded-2xl p-6 relative flex flex-col justify-between ${
+                  plan.isPopular ? 'border-brandMint shadow-[0_0_30px_rgba(0,229,136,0.15)] ring-1 ring-brandMint/30' : 'border-slate-800'
+                }`}>
+                  {plan.isPopular && (
+                    <div className="absolute top-0 right-0 bg-brandMint text-corporateNavy text-[10px] font-black uppercase tracking-widest px-3 py-1 rounded-bl-xl rounded-tr-xl flex items-center gap-1">
+                      <Zap size={12} /> Most Popular
+                    </div>
+                  )}
 
-                <div className="flex-1">
-                  <ul className="space-y-3">
-                    {plan.features && plan.features.map((feature, idx) => (
-                      <li key={idx} className="flex items-start gap-3">
-                        <div className="mt-1 p-0.5 bg-brandMint/10 rounded-full">
-                          <Check className="text-brandMint" size={12} />
-                        </div>
-                        <span className="text-sm text-slate-400">{feature}</span>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
+                  <div>
+                    {/* Category Tag */}
+                    <div className="mb-3">
+                      {plan.target_role === 'employer' ? (
+                        <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-blue-500/10 text-blue-400 border border-blue-500/20 font-bold uppercase">
+                          Corporate / Employer
+                        </span>
+                      ) : plan.driver_category === 'with_car' ? (
+                        <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 font-bold uppercase">
+                          🚗 With Car • Fleet
+                        </span>
+                      ) : (
+                        <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-purple-500/10 text-purple-400 border border-purple-500/20 font-bold uppercase">
+                          👔 Without Car • Personal Driver
+                        </span>
+                      )}
+                    </div>
 
-                <div className="mt-8 pt-6 border-t border-slate-800 flex items-center justify-between">
-                  <span className={`text-[10px] font-mono px-2 py-1 rounded uppercase font-bold tracking-widest ${
-                    plan.status === 'active' ? 'bg-brandMint/10 text-brandMint border border-brandMint/20' : 'bg-slate-800 text-slate-500'
-                  }`}>
-                    {plan.status}
-                  </span>
-                  <div className="flex items-center gap-2">
-                    <button 
-                      onClick={() => handleOpenModal(plan)}
-                      className="p-2 text-slate-400 hover:text-white bg-slate-950 border border-slate-800 hover:border-slate-600 rounded-lg transition-colors"
-                    >
-                      <Edit2 size={16} />
-                    </button>
-                    <button 
-                      onClick={() => handleDelete(plan.id)}
-                      className="p-2 text-red-500 hover:text-white bg-red-500/10 border border-red-500/20 hover:bg-red-500 rounded-lg transition-colors"
-                    >
-                      <Trash2 size={16} />
-                    </button>
+                    <h3 className="text-lg font-black text-white">{plan.name}</h3>
+                    <div className="mt-3 flex items-baseline gap-2">
+                      <span className="text-2xl font-black text-brandMint">{plan.price}</span>
+                      <span className="text-xs text-slate-400 font-bold uppercase">/{plan.period}</span>
+                    </div>
+
+                    {plan.target_role === 'operative' && (
+                      <div className="mt-2 text-xs font-mono text-emerald-400 font-bold flex items-center gap-1">
+                        <Check size={12} /> 0% Platform Commission
+                      </div>
+                    )}
+
+                    <div className="mt-3 flex items-center gap-2 bg-slate-950 p-2 rounded-lg border border-slate-800">
+                      <Users className="text-blue-400" size={14} />
+                      <span className="text-xs font-bold text-slate-300">{plan.limits || 'Full Access'}</span>
+                    </div>
+
+                    <div className="mt-4 pt-4 border-t border-slate-800">
+                      <ul className="space-y-2.5">
+                        {plan.features && plan.features.map((feature, idx) => (
+                          <li key={idx} className="flex items-start gap-2">
+                            <div className="mt-1 p-0.5 bg-brandMint/10 rounded-full shrink-0">
+                              <Check className="text-brandMint" size={12} />
+                            </div>
+                            <span className="text-xs text-slate-300 leading-relaxed">{feature}</span>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
                   </div>
+
+                  <div className="mt-6 pt-4 border-t border-slate-800 flex items-center justify-between">
+                    <span className={`text-[10px] font-mono px-2 py-1 rounded uppercase font-bold tracking-widest ${
+                      plan.status === 'active' ? 'bg-brandMint/10 text-brandMint border border-brandMint/20' : 'bg-slate-800 text-slate-500'
+                    }`}>
+                      {plan.status}
+                    </span>
+                    <div className="flex items-center gap-2">
+                      <button 
+                        onClick={() => handleOpenModal(plan)}
+                        className="p-2 text-slate-400 hover:text-white bg-slate-950 border border-slate-800 hover:border-slate-600 rounded-lg transition-colors"
+                        title="Edit Plan"
+                      >
+                        <Edit2 size={15} />
+                      </button>
+                      <button 
+                        onClick={() => handleDelete(plan.id)}
+                        className="p-2 text-red-500 hover:text-white bg-red-500/10 border border-red-500/20 hover:bg-red-500 rounded-lg transition-colors"
+                        title="Delete Plan"
+                      >
+                        <Trash2 size={15} />
+                      </button>
+                    </div>
+                  </div>
+
                 </div>
-              </div>
-            ))}
-          </div>
+              ))}
+            </div>
+          )}
 
         </main>
       </div>
 
-      {/* Subscription Plan Modal */}
+      {/* Plan Modal (Create / Edit) */}
       {isModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm">
           <div className="bg-slate-900 border border-slate-700 rounded-2xl w-full max-w-2xl max-h-[90vh] overflow-hidden flex flex-col shadow-2xl">
+            
             <div className="flex items-center justify-between p-6 border-b border-slate-800">
-              <h2 className="text-xl font-black text-white">
-                {editingPlan ? `Edit ${activeTab === 'employer' ? 'Employer' : 'Operative'} Tier` : `Create New ${activeTab === 'employer' ? 'Employer' : 'Operative'} Tier`}
+              <h2 className="text-xl font-black text-white flex items-center gap-2">
+                <ShieldCheck className="text-brandMint" /> 
+                {editingPlan ? 'Edit Subscription Plan' : 'Create New Subscription Plan'}
               </h2>
               <button onClick={handleCloseModal} className="text-slate-400 hover:text-white transition-colors">
                 <X size={24} />
               </button>
             </div>
-            
+
             <div className="p-6 overflow-y-auto custom-scrollbar flex-1">
               <form id="planForm" onSubmit={handleSave} className="space-y-6">
                 
@@ -348,7 +412,7 @@ function SubscriptionPlans() {
                       value={formData.name}
                       onChange={(e) => setFormData({...formData, name: e.target.value})}
                       className="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-3 text-white focus:outline-none focus:border-brandMint transition-colors"
-                      placeholder="e.g. Premium Access"
+                      placeholder="e.g. 7-Day Driver Partner Pass"
                     />
                   </div>
                   <div>
@@ -359,7 +423,7 @@ function SubscriptionPlans() {
                       value={formData.price}
                       onChange={(e) => setFormData({...formData, price: e.target.value})}
                       className="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-3 text-white focus:outline-none focus:border-brandMint transition-colors"
-                      placeholder="e.g. ₦25,000"
+                      placeholder="e.g. ₦1,750"
                     />
                   </div>
                 </div>
@@ -372,24 +436,40 @@ function SubscriptionPlans() {
                       onChange={(e) => setFormData({...formData, period: e.target.value})}
                       className="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-3 text-white focus:outline-none focus:border-brandMint transition-colors"
                     >
-                      <option value="Monthly">Monthly</option>
-                      <option value="Yearly">Yearly</option>
-                      <option value="One-Time">One-Time</option>
+                      <option value="Daily">Daily (1 Day)</option>
+                      <option value="Weekly">Weekly (7 Days)</option>
+                      <option value="Monthly">Monthly (30 Days)</option>
+                      <option value="Quarterly">Quarterly (90 Days)</option>
+                      <option value="Yearly">Yearly (365 Days)</option>
+                      <option value="Pay-Per-Match">Pay-Per-Match</option>
                     </select>
                   </div>
                   <div>
-                    <label className="block text-xs font-bold text-slate-400 uppercase tracking-wider mb-2">Operative Limits</label>
+                    <label className="block text-xs font-bold text-slate-400 uppercase tracking-wider mb-2">Target Driver Category</label>
+                    <select 
+                      value={formData.driver_category}
+                      onChange={(e) => setFormData({...formData, driver_category: e.target.value})}
+                      className="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-3 text-white focus:outline-none focus:border-brandMint transition-colors"
+                      disabled={activeTab === 'employer'}
+                    >
+                      <option value="">{activeTab === 'employer' ? 'N/A (Employer Plan)' : 'Auto / General'}</option>
+                      <option value="with_car">🚗 Driver With Car (Driver Partner)</option>
+                      <option value="without_car">👔 Driver Without Car (Personal Driver)</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
+                  <div>
+                    <label className="block text-xs font-bold text-slate-400 uppercase tracking-wider mb-2">Limits / Access Badge</label>
                     <input 
                       type="text" 
                       value={formData.limits}
                       onChange={(e) => setFormData({...formData, limits: e.target.value})}
                       className="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-3 text-white focus:outline-none focus:border-brandMint transition-colors"
-                      placeholder="e.g. 5 Operatives or Unlimited"
+                      placeholder="e.g. 7 Days Unlimited Dispatch"
                     />
                   </div>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
                   <div>
                     <label className="block text-xs font-bold text-slate-400 uppercase tracking-wider mb-2">Status</label>
                     <select 
@@ -401,26 +481,27 @@ function SubscriptionPlans() {
                       <option value="inactive">Inactive</option>
                     </select>
                   </div>
-                  <div className="flex items-center pt-8">
-                    <label className="flex items-center gap-3 cursor-pointer group">
-                      <div className="relative">
-                        <input 
-                          type="checkbox" 
-                          checked={formData.isPopular}
-                          onChange={(e) => setFormData({...formData, isPopular: e.target.checked})}
-                          className="sr-only"
-                        />
-                        <div className={`block w-14 h-8 rounded-full transition-colors ${formData.isPopular ? 'bg-brandMint' : 'bg-slate-800'}`}></div>
-                        <div className={`absolute left-1 top-1 bg-white w-6 h-6 rounded-full transition-transform ${formData.isPopular ? 'transform translate-x-6' : ''}`}></div>
-                      </div>
-                      <span className="text-sm font-bold text-white uppercase tracking-wider">Highlight as "Most Popular"</span>
-                    </label>
-                  </div>
+                </div>
+
+                <div>
+                  <label className="flex items-center gap-3 cursor-pointer group">
+                    <div className="relative">
+                      <input 
+                        type="checkbox" 
+                        checked={formData.isPopular}
+                        onChange={(e) => setFormData({...formData, isPopular: e.target.checked})}
+                        className="sr-only"
+                      />
+                      <div className={`block w-14 h-8 rounded-full transition-colors ${formData.isPopular ? 'bg-brandMint' : 'bg-slate-800'}`}></div>
+                      <div className={`absolute left-1 top-1 bg-white w-6 h-6 rounded-full transition-transform ${formData.isPopular ? 'transform translate-x-6' : ''}`}></div>
+                    </div>
+                    <span className="text-sm font-bold text-white uppercase tracking-wider">Highlight as "Most Popular"</span>
+                  </label>
                 </div>
 
                 <div>
                   <div className="flex items-center justify-between mb-4">
-                    <label className="block text-xs font-bold text-slate-400 uppercase tracking-wider">Plan Features</label>
+                    <label className="block text-xs font-bold text-slate-400 uppercase tracking-wider">Plan Features & Privileges</label>
                     <button 
                       type="button"
                       onClick={addFeatureRow}
@@ -441,7 +522,7 @@ function SubscriptionPlans() {
                           value={feature}
                           onChange={(e) => handleFeatureChange(index, e.target.value)}
                           className="flex-1 bg-slate-950 border border-slate-800 rounded-xl px-4 py-2.5 text-sm text-white focus:outline-none focus:border-brandMint transition-colors"
-                          placeholder="Enter feature description..."
+                          placeholder="e.g. 0% commission on your trip earnings"
                         />
                         {formData.features.length > 1 && (
                           <button 
@@ -475,7 +556,7 @@ function SubscriptionPlans() {
                 className="px-6 py-2.5 rounded-xl font-bold text-sm bg-brandMint text-corporateNavy hover:bg-emerald-400 transition-colors flex items-center gap-2"
               >
                 {isSaving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Check size={18} />}
-                {editingPlan ? 'Save Changes' : 'Create Tier'}
+                {editingPlan ? 'Save Changes' : 'Create Plan'}
               </button>
             </div>
 

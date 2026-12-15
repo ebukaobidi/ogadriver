@@ -41,7 +41,7 @@ function SystemHealth() {
   const loadHealthData = async () => {
     try {
       if (!loading) setRefreshing(true);
-      const response = await api.get('/admin/system/health');
+      const response = await api.get('/system/health');
 
       if (response.data.success) {
         setHealthData(response.data.data);

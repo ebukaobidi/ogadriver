@@ -26,7 +26,8 @@ import {
   Zap,
   Calendar,
   AlertTriangle,
-  Brain
+  Brain,
+  Car
 } from 'lucide-react';
 import { adminService } from '../../api/admin';
 
@@ -34,7 +35,7 @@ function DriverVerification() {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [pendingVerifications, setPendingVerifications] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [stats, setStats] = useState({ in_queue: 0, cleared_this_month: 0, blacklisted: 0 });
+  const [stats, setStats] = useState({ in_queue: 0, in_queue_with_car: 0, in_queue_no_car: 0, cleared_this_month: 0, blacklisted: 0 });
   const [selectedDriver, setSelectedDriver] = useState(null);
   const [showDetails, setShowDetails] = useState(false);
   const [currentPage, setCurrentPage] = useState(1);
@@ -44,6 +45,7 @@ function DriverVerification() {
   const [expiryThreshold, setExpiryThreshold] = useState(90); // days
   const [selectedDrivers, setSelectedDrivers] = useState([]);
   const [filterStatus, setFilterStatus] = useState('all');
+  const [filterCategory, setFilterCategory] = useState('all');
   const [showExpiryDashboard, setShowExpiryDashboard] = useState(false);
   const [expiringDocuments, setExpiringDocuments] = useState([]);
   const [showAIVerifier, setShowAIVerifier] = useState(false);
@@ -54,13 +56,13 @@ function DriverVerification() {
 
   useEffect(() => {
     loadPendingVerifications();
-  }, [currentPage]);
+  }, [currentPage, filterCategory]);
 
   const loadPendingVerifications = async () => {
     try {
       setLoading(true);
       const response = await api.get('/admin/drivers-verifications', {
-        params: { page: currentPage }
+        params: { page: currentPage, category: filterCategory }
       });
       const data = response.data;
       if (data.status === 'success') {
@@ -442,6 +444,9 @@ function DriverVerification() {
                 <div>
                   <p className="text-3xl font-black text-white">{stats.in_queue}</p>
                   <p className="text-sm font-bold uppercase tracking-wider text-slate-500">In Queue</p>
+                  <div className="text-[10px] text-slate-400 font-mono mt-1">
+                    🚗 {stats.in_queue_with_car || 0} With Car • 👤 {stats.in_queue_no_car || 0} No Car
+                  </div>
                 </div>
               </div>
             </div>
@@ -504,17 +509,29 @@ function DriverVerification() {
             <div className="lg:col-span-2">
               <div className="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden">
                 <div className="p-4 border-b border-slate-800 bg-slate-900/50">
-                  <div className="flex items-center justify-between">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
                     <h3 className="font-bold text-white uppercase tracking-wider text-sm">Clearance Roster</h3>
-                    <select
-                      value={filterStatus}
-                      onChange={(e) => setFilterStatus(e.target.value)}
-                      className="bg-slate-950 border border-slate-700 text-slate-300 text-xs rounded-lg px-3 py-1.5 focus:outline-none focus:border-brandMint"
-                    >
-                      <option value="all">All Drivers</option>
-                      <option value="expiring">Expiring Soon</option>
-                      <option value="expired">Expired Documents</option>
-                    </select>
+                    <div className="flex items-center gap-2">
+                      <select
+                        value={filterCategory}
+                        onChange={(e) => { setFilterCategory(e.target.value); setCurrentPage(1); }}
+                        className="bg-slate-950 border border-slate-700 text-slate-300 text-xs rounded-lg px-2.5 py-1.5 focus:outline-none focus:border-brandMint"
+                        title="Filter by Operative Category"
+                      >
+                        <option value="all">All Categories</option>
+                        <option value="with_car">🚗 Driver With Car</option>
+                        <option value="no_car">👤 Driver Without Car</option>
+                      </select>
+                      <select
+                        value={filterStatus}
+                        onChange={(e) => setFilterStatus(e.target.value)}
+                        className="bg-slate-950 border border-slate-700 text-slate-300 text-xs rounded-lg px-2.5 py-1.5 focus:outline-none focus:border-brandMint"
+                      >
+                        <option value="all">All Expiry</option>
+                        <option value="expiring">Expiring Soon</option>
+                        <option value="expired">Expired Docs</option>
+                      </select>
+                    </div>
                   </div>
                 </div>
                 
@@ -628,10 +645,32 @@ function DriverVerification() {
             {showDetails && selectedDriver ? (
               <div className="lg:col-span-3 space-y-4 overflow-y-auto max-h-[calc(100vh-260px)]">
 
+                {/* Mobile-Aligned Onboarding Notice */}
+                <div className="bg-slate-900 border border-brandMint/30 rounded-2xl p-4 flex items-start gap-3">
+                  <div className="p-2 bg-brandMint/10 rounded-xl text-brandMint shrink-0 mt-0.5">
+                    {selectedDriver.has_vehicle ? <Car size={20} /> : <UserCheck size={20} />}
+                  </div>
+                  <div className="flex-1 text-xs">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="font-bold text-white text-sm">
+                        {selectedDriver.has_vehicle ? 'Category 1: Driver With Car (Owner-Driver)' : 'Category 2: Driver Without Car (Professional Chauffeur)'}
+                      </span>
+                      <span className={`px-2 py-0.5 rounded text-[10px] font-mono font-bold uppercase ${selectedDriver.has_vehicle ? 'bg-emerald-500/20 text-emerald-400' : 'bg-sky-500/20 text-sky-400'}`}>
+                        {selectedDriver.has_vehicle ? 'With Car' : 'Placement Operative'}
+                      </span>
+                    </div>
+                    <p className="text-slate-400 mt-1 leading-relaxed">
+                      {selectedDriver.has_vehicle
+                        ? 'Immediate clearance requires essential ID (FRSC License, NIN/Gov ID, Selfie) and Vehicle Registration. Guarantors are not required for owner-drivers.'
+                        : 'Immediate clearance requires essential ID (FRSC License, NIN/Gov ID, Selfie) to activate dashboard. Guarantors are secondary compliance completed prior to vehicle placement.'}
+                    </p>
+                  </div>
+                </div>
+
                 {/* Identity */}
                 <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6">
                   <div className="flex items-start justify-between mb-5">
-                    <h3 className="font-bold text-white uppercase tracking-wider text-sm">Operative Dossier</h3>
+                    <h3 className="font-bold text-white uppercase tracking-wider text-sm">Driver Profile</h3>
                     <div className="flex gap-2">
                       <button
                         onClick={() => setShowLocationCert(true)}
@@ -662,11 +701,12 @@ function DriverVerification() {
 
                   <div className="grid grid-cols-2 gap-2">
                     {[
-                      { label: 'Operational Track', value: selectedDriver.has_vehicle ? 'Operates Own Vehicle (With Car)' : 'Seeking Vehicle Placement (No Car - Guarantors Required)' },
-                      { label: 'NIN', value: selectedDriver.nin },
+                      { label: 'Operational Category', value: selectedDriver.has_vehicle ? '🚗 Driver With Car (Owner-Driver)' : '👤 Driver Without Car (Professional Chauffeur)' },
+                      { label: 'NIN / Identity No.', value: selectedDriver.nin },
                       { label: 'BVN', value: selectedDriver.bvn },
                       { label: 'License No.', value: selectedDriver.license_number },
                       { label: 'License Class', value: selectedDriver.license_class },
+                      { label: 'Driving Experience', value: selectedDriver.years_of_experience ? `${selectedDriver.years_of_experience} Years` : 'Not specified' },
                     ].map(({ label, value }) => (
                       <div key={label} className="bg-slate-950 border border-slate-800 rounded-xl p-3">
                         <p className="text-[10px] font-mono text-slate-500 uppercase mb-0.5">{label}</p>
@@ -739,14 +779,50 @@ function DriverVerification() {
                   </div>
                 </div>
 
-                {/* Documents */}
+                {/* Vehicle Credentials Card (For Drivers with Car) */}
+                {selectedDriver.has_vehicle && selectedDriver.vehicle && (
+                  <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6">
+                    <h5 className="font-bold text-white uppercase tracking-wider text-xs mb-4 font-mono flex items-center gap-2">
+                      <Car size={14} className="text-brandMint" /> Registered Vehicle Specifications
+                    </h5>
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                      <div className="bg-slate-950 border border-slate-800 rounded-xl p-3">
+                        <p className="text-[10px] font-mono text-slate-500 uppercase">Make &amp; Model</p>
+                        <p className="text-sm font-bold text-white font-mono">{selectedDriver.vehicle.make} {selectedDriver.vehicle.model}</p>
+                      </div>
+                      <div className="bg-slate-950 border border-slate-800 rounded-xl p-3">
+                        <p className="text-[10px] font-mono text-slate-500 uppercase">Year / Color</p>
+                        <p className="text-sm font-bold text-white font-mono">{selectedDriver.vehicle.year || '2023'} • {selectedDriver.vehicle.color || 'Black'}</p>
+                      </div>
+                      <div className="bg-slate-950 border border-slate-800 rounded-xl p-3">
+                        <p className="text-[10px] font-mono text-slate-500 uppercase">FRSC Plate</p>
+                        <p className="text-sm font-bold text-brandMint font-mono">{selectedDriver.vehicle.plate_number || 'PENDING'}</p>
+                      </div>
+                      <div className="bg-slate-950 border border-slate-800 rounded-xl p-3">
+                        <p className="text-[10px] font-mono text-slate-500 uppercase">Armor / Class</p>
+                        <p className="text-sm font-bold text-white font-mono">{selectedDriver.vehicle.is_armored ? '🛡️ B6 Armored' : (selectedDriver.vehicle.vehicle_type || 'Standard')}</p>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {/* Phase 1: Essential Onboarding Credentials */}
                 <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6">
-                  <h5 className="font-bold text-white uppercase tracking-wider text-[10px] mb-4 font-mono flex items-center gap-2">
-                    <FileText size={11} /> Submitted Documents
-                  </h5>
-                  {selectedDriver.documents?.length > 0 ? (
+                  <div className="flex items-center justify-between mb-4">
+                    <div>
+                      <h5 className="font-bold text-white uppercase tracking-wider text-xs font-mono flex items-center gap-2">
+                        <FileText size={13} className="text-brandMint" /> Phase 1: Essential Onboarding Documents
+                      </h5>
+                      <p className="text-xs text-slate-400 mt-0.5">Required for immediate 2-minute driver sign-up and directory approval.</p>
+                    </div>
+                    <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-brandMint/10 text-brandMint border border-brandMint/20 font-bold">
+                      INITIAL CLEARANCE
+                    </span>
+                  </div>
+
+                  {selectedDriver.documents?.filter(d => d.is_phase1 !== false)?.length > 0 ? (
                     <div className="space-y-2">
-                      {selectedDriver.documents.map((doc) => (
+                      {selectedDriver.documents.filter(d => d.is_phase1 !== false).map((doc) => (
                         <div key={doc.id} className="flex items-center gap-3 p-3 bg-slate-950 border border-slate-800 rounded-xl">
                           <div className="flex-1 min-w-0">
                             <p className="font-bold text-slate-200 text-sm">{doc.label}</p>
@@ -763,7 +839,6 @@ function DriverVerification() {
 
                           {/* Actions */}
                           <div className="flex items-center gap-1.5 shrink-0">
-                            {/* View */}
                             {doc.url ? (
                               <button
                                 onClick={() => setPreviewDoc(doc)}
@@ -781,7 +856,6 @@ function DriverVerification() {
                               </span>
                             )}
 
-                            {/* Per-doc approve/reject — hidden once approved */}
                             {doc.status !== 'approved' && (
                               <>
                                 <button
@@ -807,16 +881,30 @@ function DriverVerification() {
                       ))}
                     </div>
                   ) : (
-                    <p className="text-slate-600 text-sm font-mono text-center py-6">No documents submitted yet.</p>
+                    <p className="text-slate-600 text-sm font-mono text-center py-6">No initial ID documents submitted yet.</p>
                   )}
                 </div>
 
-                {/* Guarantors */}
-                {selectedDriver.guarantors?.length > 0 && (
-                  <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6">
-                    <h5 className="font-bold text-white uppercase tracking-wider text-[10px] mb-4 font-mono flex items-center gap-2">
-                      <UserCheck size={11} /> Guarantor Information
-                    </h5>
+                {/* Phase 2: Placement & Vehicle Allocation Compliance (Secondary) */}
+                <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6">
+                  <div className="flex items-center justify-between mb-4">
+                    <div>
+                      <h5 className="font-bold text-white uppercase tracking-wider text-xs font-mono flex items-center gap-2">
+                        <UserCheck size={13} className="text-amber-400" /> Phase 2: Vehicle Placement Compliance (Secondary Dossier)
+                      </h5>
+                      <p className="text-xs text-slate-400 mt-0.5">
+                        {selectedDriver.has_vehicle 
+                          ? 'Optional for owner-drivers. Used for optional employer chauffeur matchmaking.'
+                          : 'Not required for initial signup. Vetted before allocating employer or client vehicles.'}
+                      </p>
+                    </div>
+                    <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-amber-500/10 text-amber-400 border border-amber-500/20 font-bold">
+                      {selectedDriver.has_vehicle ? 'OPTIONAL' : 'PLACEMENT CLEARANCE'}
+                    </span>
+                  </div>
+
+                  {/* Guarantors List */}
+                  {selectedDriver.guarantors?.length > 0 ? (
                     <div className="space-y-3">
                       {selectedDriver.guarantors.map((g, idx) => (
                         <div key={idx} className="p-4 bg-slate-950 border border-slate-800 rounded-xl">
@@ -864,8 +952,16 @@ function DriverVerification() {
                         </div>
                       ))}
                     </div>
-                  </div>
-                )}
+                  ) : (
+                    <div className="p-4 bg-slate-950 border border-slate-800 rounded-xl text-center">
+                      <p className="text-slate-500 text-xs font-mono">
+                        {selectedDriver.has_vehicle 
+                          ? 'Owner-Driver: Operates own vehicle. Guarantors are not required.' 
+                          : 'Placement Driver: Profile can be activated now. Driver will complete guarantors in compliance hub prior to vehicle allocation.'}
+                      </p>
+                    </div>
+                  )}
+                </div>
 
                 {/* Final Actions */}
                 <div className="flex flex-col sm:flex-row gap-3 pb-4">

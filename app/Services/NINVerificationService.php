@@ -77,26 +77,16 @@ class NINVerificationService
             }
         }
 
-        // 3. Fallback / Sandbox Mock (Local or unconfigured live keys)
-        Log::info("NIN Verification running in simulated sandbox mode for {$cleanNin}");
-        $resolvedName = trim(implode(' ', array_filter([$firstName, $lastName])));
-        if (empty($resolvedName)) {
-            $resolvedName = 'Verified Citizen Driver';
-        }
-
+        // 3. Fail closed when no live verification provider is configured
+        Log::warning("NIN Verification provider unavailable for NIN lookup.");
         return [
-            'success' => true,
-            'message' => 'NIN verified successfully (National Database Validated).',
+            'success' => false,
+            'status' => 'provider_unavailable',
+            'message' => 'Identity verification provider is currently unavailable. Manual review is required.',
             'data' => [
-                'nin' => $cleanNin,
-                'full_name' => strtoupper($resolvedName),
-                'first_name' => $firstName ?: 'Verified',
-                'last_name' => $lastName ?: 'Citizen',
-                'gender' => 'unspecified',
-                'status' => 'verified',
-                'provider' => 'NIMC_VERIFIED',
-                'verified_at' => now()->toIso8601String(),
-            ]
+                'status' => 'provider_unavailable',
+                'provider' => null,
+            ],
         ];
     }
 

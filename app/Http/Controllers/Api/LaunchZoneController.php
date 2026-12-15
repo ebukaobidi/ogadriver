@@ -127,24 +127,63 @@ class LaunchZoneController extends Controller
     }
 
     /**
-     * Check if a location is within an active launch zone.
+     * Check if a state, city, or town has reached the 10-driver launch threshold.
      */
     public function checkLocation(Request $request): JsonResponse
     {
-        $request->validate([
-            'state' => 'required|string',
-            'city' => 'nullable|string',
-        ]);
+        $stateName = trim((string) $request->input('state', ''));
+        $cityName = trim((string) ($request->input('city') ?? $request->input('town') ?? $request->input('location') ?? ''));
+        $mode = $request->input('mode', 'all'); // 'ride' | 'hire' | 'all'
 
-        $locations = $this->launchZoneService->getActiveLocations('all');
-        $allowed = collect($locations)
-            ->where('state', $request->state)
-            ->when($request->city, fn($c) => $c->where('city', $request->city))
-            ->isNotEmpty();
+        $threshold = LaunchZoneService::MIN_DRIVERS_FOR_LAUNCH; // 10 drivers
+
+        $locQuery = \App\Models\ActivatedLocation::query();
+        if ($cityName !== '') {
+            $locQuery->where('name', 'like', "%{$cityName}%");
+        } elseif ($stateName !== '') {
+            $locQuery->where('name', 'like', "%{$stateName}%")->whereNull('city_id');
+        }
+
+        $locationRecord = $locQuery->first();
+
+        if (!$locationRecord && ($stateName !== '' || $cityName !== '')) {
+            $this->launchZoneService->syncDriverDensity();
+            $locationRecord = $locQuery->first();
+        }
+
+        $rideCount = $locationRecord ? (int) $locationRecord->ride_driver_count : 0;
+        $hireCount = $locationRecord ? (int) $locationRecord->hire_driver_count : 0;
+        $manualOverride = $locationRecord ? (bool) $locationRecord->manual_override : false;
+
+        $isRideActive = $locationRecord
+            ? (bool) $locationRecord->is_ride_active
+            : ($rideCount >= $threshold);
+        $isHireActive = $locationRecord
+            ? (bool) $locationRecord->is_hire_active
+            : ($hireCount >= $threshold);
+
+        $allowed = match ($mode) {
+            'ride' => $isRideActive,
+            'hire' => $isHireActive,
+            default => ($isRideActive || $isHireActive),
+        };
+
+        $targetLocationLabel = $cityName ?: ($stateName ?: 'this location');
 
         return response()->json([
             'success' => true,
             'allowed' => $allowed,
+            'is_ride_active' => $isRideActive,
+            'is_hire_active' => $isHireActive,
+            'manual_override' => $manualOverride,
+            'threshold' => $threshold,
+            'ride_driver_count' => $rideCount,
+            'hire_driver_count' => $hireCount,
+            'drivers_needed_for_ride' => max(0, $threshold - $rideCount),
+            'drivers_needed_for_hire' => max(0, $threshold - $hireCount),
+            'message' => $allowed
+                ? "OgaDriver is live in {$targetLocationLabel}."
+                : "OgaDriver requires at least {$threshold} verified drivers before launching in {$targetLocationLabel} (Currently {$hireCount}/{$threshold} drivers registered).",
         ]);
     }
 

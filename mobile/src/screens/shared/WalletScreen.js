@@ -21,7 +21,7 @@ try {
 } catch (e) {
   Clipboard = null;
 }
-import { walletService, authService, extractArray } from '../../api/api';
+import { walletService, authService, extractArray, api } from '../../api/api';
 import { useTheme } from '../../context/ThemeContext';
 import { useCountry } from '../../context/CountryContext';
 import { WebView } from 'react-native-webview';
@@ -105,11 +105,11 @@ export default function WalletScreen({ navigation, route }) {
   const [transferAmount, setTransferAmount] = useState('');
   const [submittingTransfer, setSubmittingTransfer] = useState(false);
 
-  // Virtual Account Details
+  // Virtual Account Details (provisioned per-user via Paystack — never hardcoded)
   const virtualAccount = {
-    bank: 'Wema Bank (OgaDriver Collections)',
-    accountNumber: '9920148291',
-    accountName: 'OGADRIVER WALLET / ' + (user?.name || 'USER'),
+    bank: user?.virtual_account_bank || '',
+    accountNumber: user?.virtual_account_number || '',
+    accountName: user?.virtual_account_name || ('OGADRIVER WALLET / ' + (user?.name || 'USER').toUpperCase()),
   };
 
   const loadWallet = async () => {
@@ -150,6 +150,7 @@ export default function WalletScreen({ navigation, route }) {
   };
 
   const handleCopyAccount = async () => {
+    if (!virtualAccount.accountNumber) return;
     try {
       if (Clipboard && Clipboard.setStringAsync) {
         await Clipboard.setStringAsync(virtualAccount.accountNumber);
@@ -159,6 +160,23 @@ export default function WalletScreen({ navigation, route }) {
       Alert.alert('Account Number', virtualAccount.accountNumber);
     }
   };
+
+  // Lazily provision the dedicated virtual account (Paystack DVA). The transfer
+  // card only renders once a real, personal account number exists.
+  useEffect(() => {
+    let isMounted = true;
+    const ensureVirtualAccount = async () => {
+      try {
+        if (user?.virtual_account_number) return;
+        const res = await api.get('/wallet/virtual-account', { timeout: 20000 }).catch(() => null);
+        const dva = res?.data?.data;
+        if (!isMounted || !res?.data?.success || !dva?.account_number) return;
+        setUser((prev) => ({ ...(prev || {}), ...dva }));
+      } catch (e) {}
+    };
+    ensureVirtualAccount();
+    return () => { isMounted = false; };
+  }, []);
 
   // Paystack Checkout Initialization
   const handleInitiateTopup = async (amtValue) => {
@@ -286,7 +304,7 @@ export default function WalletScreen({ navigation, route }) {
             <Text style={{ color: isDark ? '#ffffff' : '#0f172a' }} className="font-extrabold text-lg">
               Wallet & Payments
             </Text>
-            <Text style={{ color: '#10b981' }} className="text-[11px] font-semibold uppercase tracking-wider">
+            <Text style={{ color: '#10b981' , letterSpacing: 0.55 }} className="text-[11px] font-semibold uppercase">
               Instant Paystack Checkout
             </Text>
           </View>
@@ -322,7 +340,7 @@ export default function WalletScreen({ navigation, route }) {
               <View className="w-8 h-8 rounded-full bg-emerald-500/15 items-center justify-center mr-2 border border-emerald-500/30">
                 <Ionicons name="wallet" size={16} color="#10b981" />
               </View>
-              <Text style={{ color: isDark ? '#94a3b8' : '#475569' }} className="text-xs font-bold uppercase tracking-wider">
+              <Text style={{ color: isDark ? '#94a3b8' : '#475569' , letterSpacing: 0.6 }} className="text-xs font-bold uppercase">
                 Total Available Balance
               </Text>
             </View>
@@ -334,7 +352,7 @@ export default function WalletScreen({ navigation, route }) {
           {loading && !balance ? (
             <ActivityIndicator size="small" color="#10b981" style={{ marginVertical: 12 }} />
           ) : (
-            <Text style={{ color: isDark ? '#ffffff' : '#0f172a' }} className="text-4xl font-black tracking-tight mb-4">
+            <Text style={{ color: isDark ? '#ffffff' : '#0f172a' , letterSpacing: -0.9 }} className="text-4xl font-black mb-4" numberOfLines={1} adjustsFontSizeToFit>
               {formatCurrency(balance)}
             </Text>
           )}
@@ -363,7 +381,8 @@ export default function WalletScreen({ navigation, route }) {
           </View>
         </View>
 
-        {/* DEDICATED VIRTUAL ACCOUNT / DIRECT BANK TRANSFER CARD */}
+        {/* DEDICATED VIRTUAL ACCOUNT / DIRECT BANK TRANSFER CARD (only once provisioned) */}
+        {virtualAccount.accountNumber ? (
         <View
           style={{
             backgroundColor: isDark ? '#121927' : '#ffffff',
@@ -404,7 +423,7 @@ export default function WalletScreen({ navigation, route }) {
             </View>
             <View className="flex-row justify-between items-center">
               <Text style={{ color: isDark ? '#94a3b8' : '#64748b' }} className="text-xs">Account No:</Text>
-              <Text style={{ color: '#10b981' }} className="text-base font-black tracking-widest">{virtualAccount.accountNumber}</Text>
+              <Text style={{ color: '#10b981' , letterSpacing: 1.6 }} className="text-base font-black">{virtualAccount.accountNumber}</Text>
             </View>
             <View className="flex-row justify-between">
               <Text style={{ color: isDark ? '#94a3b8' : '#64748b' }} className="text-xs">Account Name:</Text>
@@ -412,6 +431,7 @@ export default function WalletScreen({ navigation, route }) {
             </View>
           </View>
         </View>
+        ) : null}
 
         {/* QUICK PRESET TOP-UP ROW */}
         <View className="mb-5">
@@ -582,7 +602,7 @@ export default function WalletScreen({ navigation, route }) {
               ) : (
                 <>
                   <Ionicons name="lock-closed" size={16} color="#ffffff" style={{ marginRight: 6 }} />
-                  <Text className="text-white font-extrabold text-sm uppercase tracking-wider">
+                  <Text style={{ letterSpacing: 0.7 }} className="text-white font-extrabold text-sm uppercase">
                     Proceed to Paystack Checkout
                   </Text>
                 </>
@@ -654,7 +674,7 @@ export default function WalletScreen({ navigation, route }) {
               ) : (
                 <>
                   <Ionicons name="paper-plane" size={16} color="#ffffff" style={{ marginRight: 6 }} />
-                  <Text className="text-white font-extrabold text-sm uppercase tracking-wider">
+                  <Text style={{ letterSpacing: 0.7 }} className="text-white font-extrabold text-sm uppercase">
                     Confirm Transfer
                   </Text>
                 </>

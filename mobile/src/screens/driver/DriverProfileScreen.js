@@ -1,10 +1,12 @@
 import React, { useState, useEffect } from 'react';
-import { View, Text, TouchableOpacity, ScrollView, Image, ActivityIndicator, Alert, Linking, Modal, TextInput, Switch, Platform } from 'react-native';
+import { View, Text, TouchableOpacity, ScrollView, Image, ActivityIndicator, Alert, Linking, Modal, TextInput, Switch, Platform, KeyboardAvoidingView } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
-import { authService, driverService } from '../../api/api';
+import { authService, driverService, Storage } from '../../api/api';
 import * as ImagePicker from 'expo-image-picker';
 import { Ionicons } from '@expo/vector-icons';
 import HeaderBar from '../../components/HeaderBar';
+import ServicePreferenceSelector from '../../components/ServicePreferenceSelector';
+import { updateServicePreference } from '../../services/eligibilityService';
 import { useTheme } from '../../context/ThemeContext';
 import { useCountry } from '../../context/CountryContext';
 import { 
@@ -33,6 +35,27 @@ export default function DriverProfileScreen({ navigation, route }) {
   const [editEmail, setEditEmail] = useState('');
   const [editAvatar, setEditAvatar] = useState(null);
   const [savingEdit, setSavingEdit] = useState(false);
+  const [serviceCategory, setServiceCategory] = useState('professional_hire');
+  const [savingServicePref, setSavingServicePref] = useState(false);
+
+  const handleUpdateServicePreference = async (category) => {
+    setServiceCategory(category);
+    if (!driver?.id) return;
+    setSavingServicePref(true);
+    try {
+      await updateServicePreference(driver.id, category);
+      Alert.alert('Pathway Updated', 'Your service participation preference has been saved.');
+    } catch (e) {
+      Alert.alert('Update Failed', 'Unable to save service preference right now. Please try again.');
+    } finally {
+      setSavingServicePref(false);
+    }
+  };
+
+  // My Destination Settings State
+  const [destModalVisible, setDestModalVisible] = useState(false);
+  const [savedDestination, setSavedDestination] = useState('');
+  const [destInput, setDestInput] = useState('');
 
   const getAvatarUri = (avatar) => {
     if (!avatar) return null;
@@ -40,6 +63,19 @@ export default function DriverProfileScreen({ navigation, route }) {
       return avatar;
     }
     return `https://ogadriver.ng/storage/${avatar}`;
+  };
+
+  const handleSaveDestination = async () => {
+    const trimmed = destInput.trim();
+    setSavedDestination(trimmed);
+    setDestModalVisible(false);
+    try {
+      await Storage.setItemAsync('driver_destination_address', trimmed);
+      if (!trimmed) {
+        await Storage.setItemAsync('driver_destination_active', 'false');
+      }
+      Alert.alert('Destination Updated', trimmed ? `Default corridor set to "${trimmed}".` : 'Default corridor cleared.');
+    } catch (e) {}
   };
 
   const handleOpenEditPersonalInfo = () => {
@@ -130,6 +166,13 @@ export default function DriverProfileScreen({ navigation, route }) {
       setLoading(true);
       const userData = await authService.getUser();
       setUser(userData);
+      try {
+        const dest = await Storage.getItemAsync('driver_destination_address');
+        if (dest) {
+          setSavedDestination(dest);
+          setDestInput(dest);
+        }
+      } catch (e) {}
       setEditName(userData?.name || '');
       setEditPhone(userData?.phone || '');
       setEditEmail(userData?.email || '');
@@ -230,7 +273,11 @@ export default function DriverProfileScreen({ navigation, route }) {
       );
     } catch (e) {
       console.log('Error saving vehicle:', e);
-      Alert.alert('Registration Failed', e?.response?.data?.message || 'Could not save vehicle details.');
+      const resData = e?.response?.data;
+      const msg = typeof resData?.message === 'string'
+        ? resData.message
+        : (resData?.errors ? Object.values(resData.errors).flat()[0] : 'Could not save vehicle details.');
+      Alert.alert('Registration Failed', String(msg || 'Could not save vehicle details.'));
     } finally {
       setSavingVehicle(false);
     }
@@ -279,7 +326,7 @@ export default function DriverProfileScreen({ navigation, route }) {
       'Partner Support',
       'Need help with your account, payouts, or bookings? Reach out to OgaDriver Safety & Partner Support.',
       [
-        { text: 'Call Support', onPress: () => Linking.openURL('tel:08000000000') },
+        { text: 'Call Support (08054044980)', onPress: () => Linking.openURL('tel:08054044980') },
         { text: 'Open Chat', onPress: () => navigation.navigate('Conversations') },
         { text: 'Cancel', style: 'cancel' }
       ]
@@ -318,7 +365,7 @@ export default function DriverProfileScreen({ navigation, route }) {
 
   const vehicleSubtitle = hasVehicle
     ? ([driver?.vehicle_make, driver?.vehicle_model].filter(Boolean).join(' ') || 'Vehicle Verified') + (driver?.license_plate ? ` · ${driver.license_plate}` : '')
-    : 'Fleet Operative · Seeking Car Placement';
+    : 'Driver Partner · Seeking Car Placement';
 
   // Theme-adaptive color scheme
   const themeStyles = {
@@ -441,7 +488,7 @@ export default function DriverProfileScreen({ navigation, route }) {
               </View>
               <View className="flex-1">
                 <Text style={{ color: themeStyles.primaryText }} className="font-normal text-base" numberOfLines={1}>
-                  {hasVehicle ? 'Operative Mode: Driver + Vehicle' : 'Operative Mode: Chauffeur Only'}
+                  {hasVehicle ? 'Driver Mode: With Car' : 'Driver Mode: Without Car'}
                 </Text>
                 <Text style={{ color: themeStyles.subText }} className="text-xs font-normal">
                   {hasVehicle 
@@ -536,7 +583,7 @@ export default function DriverProfileScreen({ navigation, route }) {
                 >
                   {driver?.vehicle?.ownership_type === 'employer' 
                     ? '🔒 Employer Vehicle: Protected against unauthorized street hailing'
-                    : 'Personal Vehicle: Hailing Dispatches & Private Chauffeur Enabled'}
+                    : 'Personal Vehicle: Hailing Dispatches & Personal Driver Enabled'}
                 </Text>
               </View>
             </View>
@@ -774,12 +821,11 @@ export default function DriverProfileScreen({ navigation, route }) {
             <View style={{ marginHorizontal: 20, height: 1, backgroundColor: isDark ? 'rgba(51, 65, 85, 0.4)' : 'rgba(226, 232, 240, 0.8)' }} />
           </View>
 
-          {/* Driver Wallet & Bank Account */}
+          {/* Bank Account & Direct Payouts */}
           <View className="my-1.5">
-            <View style={{ marginHorizontal: 20, height: 1, backgroundColor: isDark ? 'rgba(51, 65, 85, 0.4)' : 'rgba(226, 232, 240, 0.8)' }} />
             <TouchableOpacity
               activeOpacity={0.7}
-              onPress={() => navigation.navigate('DriverWallet')}
+              onPress={() => navigation.navigate('PaymentCards', { activeTab: 'banks' })}
               className="px-5 py-3.5 flex-row items-center justify-between"
             >
               <View className="flex-row items-center flex-1 mr-3">
@@ -800,10 +846,50 @@ export default function DriverProfileScreen({ navigation, route }) {
                 </View>
                 <View className="flex-1">
                   <Text style={{ color: isDark ? '#ffffff' : '#0f172a', fontSize: 15, fontWeight: '700' }}>
-                    Driver Wallet & Bank Account
+                    Bank Account & Direct Payouts
                   </Text>
                   <Text style={{ color: isDark ? '#94a3b8' : '#64748b', fontSize: 12, marginTop: 2 }}>
-                    Verified bank cashouts & transaction history
+                    Link & verify Nigerian bank account for automated payouts
+                  </Text>
+                </View>
+              </View>
+              <Ionicons name="chevron-forward" size={17} color={isDark ? '#64748b' : '#94a3b8'} />
+            </TouchableOpacity>
+            <View style={{ marginHorizontal: 20, height: 1, backgroundColor: isDark ? 'rgba(51, 65, 85, 0.4)' : 'rgba(226, 232, 240, 0.8)' }} />
+          </View>
+
+          {/* My Destination & Base Station */}
+          <View className="my-1.5">
+            <TouchableOpacity
+              activeOpacity={0.7}
+              onPress={() => {
+                setDestInput(savedDestination || '');
+                setDestModalVisible(true);
+              }}
+              className="px-5 py-3.5 flex-row items-center justify-between"
+            >
+              <View className="flex-row items-center flex-1 mr-3">
+                <View 
+                  style={{ 
+                    width: 42, 
+                    height: 42, 
+                    borderRadius: 12, 
+                    backgroundColor: isDark ? 'rgba(16, 185, 129, 0.12)' : '#ecfdf5', 
+                    borderWidth: 1, 
+                    borderColor: isDark ? 'rgba(16, 185, 129, 0.25)' : '#a7f3d0',
+                    alignItems: 'center', 
+                    justifyContent: 'center', 
+                    marginRight: 14 
+                  }}
+                >
+                  <Ionicons name="navigate-circle" size={22} color="#10b981" />
+                </View>
+                <View className="flex-1">
+                  <Text style={{ color: isDark ? '#ffffff' : '#0f172a', fontSize: 15, fontWeight: '700' }}>
+                    My Destination & Base Station
+                  </Text>
+                  <Text style={{ color: isDark ? '#94a3b8' : '#64748b', fontSize: 12, marginTop: 2 }}>
+                    {savedDestination ? `Corridor: ${savedDestination}` : 'Set default destination corridor'}
                   </Text>
                 </View>
               </View>
@@ -869,23 +955,11 @@ export default function DriverProfileScreen({ navigation, route }) {
 
         {/* 6. Log Out Trigger */}
         <TouchableOpacity
-          className="bg-rose-500/10 border border-rose-500/30 rounded-3xl p-4 flex-row justify-center items-center mb-4"
+          className="bg-rose-500/10 border border-rose-500/30 rounded-3xl p-4 flex-row justify-center items-center mb-8"
           onPress={handleLogout}
         >
           <Ionicons name="log-out-outline" size={18} color="#f43f5e" className="mr-2" />
           <Text className="text-rose-500 font-normal text-sm ml-2">Sign Out</Text>
-        </TouchableOpacity>
-
-        {/* 7. Delete Partner Account (Apple App Store & Google Play Compliance) */}
-        <TouchableOpacity
-          style={{ borderColor: themeStyles.cardBorder }}
-          className="border rounded-3xl p-3 flex-row justify-center items-center mb-8"
-          onPress={handleDeleteAccount}
-        >
-          <Ionicons name="trash-outline" size={16} color={themeStyles.subText} className="mr-2" />
-          <Text style={{ color: themeStyles.subText }} className="font-normal text-xs ml-2 uppercase tracking-wider">
-            Delete Partner Account
-          </Text>
         </TouchableOpacity>
 
         {/* Modal: Edit Personal Information */}
@@ -895,7 +969,8 @@ export default function DriverProfileScreen({ navigation, route }) {
           transparent={true}
           onRequestClose={() => setEditModalVisible(false)}
         >
-          <View
+          <KeyboardAvoidingView
+            behavior={Platform.OS === 'ios' ? 'padding' : undefined}
             style={{
               paddingBottom: Platform.OS === 'android' ? Math.max(insets.bottom, 48) + 16 : Math.max(insets.bottom, 16) + 8,
             }}
@@ -1035,14 +1110,23 @@ export default function DriverProfileScreen({ navigation, route }) {
                   {savingEdit ? (
                     <ActivityIndicator color="#090d16" />
                   ) : (
-                    <Text className="text-slate-950 font-normal text-sm uppercase tracking-wider">
+                    <Text style={{ letterSpacing: 0.7 }} className="text-slate-950 font-normal text-sm uppercase">
                       Save Changes
                     </Text>
                   )}
                 </TouchableOpacity>
+                <View className="mt-4 mb-4">
+                  <ServicePreferenceSelector
+                    selected={serviceCategory}
+                    hasVehicle={Boolean(driver?.has_vehicle || driver?.vehicle)}
+                    saving={savingServicePref}
+                    onSelect={handleUpdateServicePreference}
+                  />
+                </View>
+
               </ScrollView>
             </View>
-          </View>
+          </KeyboardAvoidingView>
         </Modal>
 
         {/* Modal: Register / Update Vehicle Profile */}
@@ -1052,7 +1136,8 @@ export default function DriverProfileScreen({ navigation, route }) {
           transparent={true}
           onRequestClose={() => setVehicleModalVisible(false)}
         >
-          <View
+          <KeyboardAvoidingView
+            behavior={Platform.OS === 'ios' ? 'padding' : undefined}
             style={{
               paddingBottom: Platform.OS === 'android' ? Math.max(insets.bottom, 48) + 16 : Math.max(insets.bottom, 16) + 8,
             }}
@@ -1073,7 +1158,7 @@ export default function DriverProfileScreen({ navigation, route }) {
                     Register Vehicle Profile
                   </Text>
                   <Text style={{ color: themeStyles.subText }} className="text-xs font-normal">
-                    Got a car later? Register details to upgrade your operative mode
+                    Got a car later? Register details to upgrade your driver mode
                   </Text>
                 </View>
                 <TouchableOpacity onPress={() => setVehicleModalVisible(false)}>
@@ -1760,7 +1845,7 @@ export default function DriverProfileScreen({ navigation, route }) {
                 </TouchableOpacity>
               </ScrollView>
             </View>
-          </View>
+          </KeyboardAvoidingView>
         </Modal>
 
         {/* TIER OVERRIDE MODAL */}
@@ -2019,6 +2104,153 @@ export default function DriverProfileScreen({ navigation, route }) {
           </View>
         </Modal>
       </ScrollView>
+      {/* Modal: My Destination & Base Station Settings */}
+      <Modal
+        visible={destModalVisible}
+        animationType="slide"
+        transparent={true}
+        onRequestClose={() => setDestModalVisible(false)}
+      >
+        <KeyboardAvoidingView
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+          style={{ flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(0,0,0,0.65)' }}
+        >
+          <View 
+            style={{ 
+              backgroundColor: isDark ? '#0f172a' : '#ffffff', 
+              borderColor: isDark ? '#1e293b' : '#e2e8f0', 
+              borderWidth: 1,
+              borderTopLeftRadius: 28,
+              borderTopRightRadius: 28,
+              padding: 24,
+              paddingBottom: Math.max(insets.bottom, 20) + 14
+            }}
+          >
+            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
+              <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+                <View 
+                  style={{
+                    width: 36,
+                    height: 36,
+                    borderRadius: 18,
+                    backgroundColor: isDark ? 'rgba(0, 229, 136, 0.15)' : 'rgba(5, 150, 105, 0.1)',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    marginRight: 10
+                  }}
+                >
+                  <Ionicons name="navigate-circle" size={22} color={isDark ? "#00e588" : "#059669"} />
+                </View>
+                <View>
+                  <Text style={{ color: isDark ? '#ffffff' : '#0f172a', fontSize: 17, fontWeight: '800' }}>
+                    My Destination Corridor
+                  </Text>
+                  <Text style={{ color: isDark ? '#94a3b8' : '#64748b', fontSize: 11 }}>
+                    Filter live trips heading towards your base
+                  </Text>
+                </View>
+              </View>
+              <TouchableOpacity onPress={() => setDestModalVisible(false)} style={{ padding: 4 }}>
+                <Ionicons name="close" size={20} color={isDark ? '#94a3b8' : '#64748b'} />
+              </TouchableOpacity>
+            </View>
+
+            <Text style={{ color: isDark ? '#cbd5e1' : '#475569', fontSize: 12, fontWeight: '700', marginBottom: 6, textTransform: 'uppercase' }}>
+              Base Address / Destination Area
+            </Text>
+            <View 
+              style={{
+                flexDirection: 'row',
+                alignItems: 'center',
+                backgroundColor: isDark ? '#1e293b' : '#f8fafc',
+                borderColor: isDark ? '#334155' : '#cbd5e1',
+                borderWidth: 1,
+                borderRadius: 14,
+                paddingHorizontal: 12,
+                marginBottom: 14
+              }}
+            >
+              <Ionicons name="location-outline" size={18} color="#10b981" style={{ marginRight: 8 }} />
+              <TextInput 
+                value={destInput}
+                onChangeText={setDestInput}
+                placeholder="e.g. Ikeja, Lagos Mainland, Lekki Phase 1"
+                placeholderTextColor={isDark ? '#64748b' : '#94a3b8'}
+                style={{ flex: 1, color: isDark ? '#ffffff' : '#0f172a', fontSize: 14, paddingVertical: 12, fontWeight: '600' }}
+              />
+              {!!destInput && (
+                <TouchableOpacity onPress={() => setDestInput('')}>
+                  <Ionicons name="close-circle" size={16} color={isDark ? '#64748b' : '#94a3b8'} />
+                </TouchableOpacity>
+              )}
+            </View>
+
+            {/* Quick Presets */}
+            <Text style={{ color: isDark ? '#94a3b8' : '#64748b', fontSize: 11, fontWeight: '600', marginBottom: 8, textTransform: 'uppercase' }}>
+              Quick Presets
+            </Text>
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginBottom: 18 }}>
+              {['🏠 Home (Ikeja)', '✈️ Airport (MMIA)', '🏙️ Victoria Island', '🏖️ Lekki Phase 1', '🏢 Ikeja GRA', '🏛️ Lagos Mainland'].map((preset) => (
+                <TouchableOpacity 
+                  key={preset}
+                  onPress={() => setDestInput(preset.replace(/^..?\s*/, ''))}
+                  style={{
+                    backgroundColor: isDark ? '#1e293b' : '#f1f5f9',
+                    borderColor: destInput === preset.replace(/^..?\s*/, '') ? '#10b981' : (isDark ? '#334155' : '#e2e8f0'),
+                    borderWidth: 1,
+                    paddingHorizontal: 10,
+                    paddingVertical: 6,
+                    borderRadius: 10
+                  }}
+                >
+                  <Text style={{ color: isDark ? '#e2e8f0' : '#334155', fontSize: 11, fontWeight: '600' }}>
+                    {preset}
+                  </Text>
+                </TouchableOpacity>
+              ))}
+            </View>
+
+            <View style={{ flexDirection: 'row', gap: 10 }}>
+              {!!savedDestination && (
+                <TouchableOpacity 
+                  onPress={() => {
+                    setDestInput('');
+                    handleSaveDestination();
+                  }}
+                  style={{
+                    backgroundColor: 'rgba(239, 68, 68, 0.15)',
+                    borderColor: '#ef4444',
+                    borderWidth: 1,
+                    paddingVertical: 14,
+                    paddingHorizontal: 16,
+                    borderRadius: 14,
+                    alignItems: 'center',
+                    justifyContent: 'center'
+                  }}
+                >
+                  <Text style={{ color: '#ef4444', fontSize: 13, fontWeight: '700' }}>Clear</Text>
+                </TouchableOpacity>
+              )}
+              <TouchableOpacity 
+                onPress={handleSaveDestination}
+                style={{
+                  flex: 1,
+                  backgroundColor: '#10b981',
+                  paddingVertical: 14,
+                  borderRadius: 14,
+                  alignItems: 'center',
+                  justifyContent: 'center'
+                }}
+              >
+                <Text style={{ color: '#ffffff', fontSize: 14, fontWeight: '800', textTransform: 'uppercase' }}>
+                  Save Destination
+                </Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </KeyboardAvoidingView>
+      </Modal>
+
     </SafeAreaView>
   );
 }

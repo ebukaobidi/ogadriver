@@ -59,6 +59,7 @@ const StatsFooter = () => {
             </div>
           </div>
         ))}
+      </div>
       <div className="max-w-7xl mx-auto px-8 mt-10 pt-6 border-t border-gray-800/80 text-center text-xs text-gray-500">
         <p className="text-gray-300 font-semibold mb-1">
           OgaDriver is a product of Cejmart Island Int'l Ltd

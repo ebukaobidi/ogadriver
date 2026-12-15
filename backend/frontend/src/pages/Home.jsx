@@ -5,6 +5,7 @@ import api from '../api/axios';
 
 import SiteNavbar from '../components/SiteNavbar';
 import HeroSection from '../components/HeroSection';
+import { WEB_BRAND_COLORS, WEB_HERO_COPY } from '../theme/webTokens';
 import AppEcosystemSection from '../components/AppEcosystemSection';
 import AboutSection from '../components/AboutSection';
 import EmployersGate from '../components/EmployersGate';
@@ -35,19 +36,13 @@ const navigate = useNavigate();
       });
   }, []);
 
-
-if (loading) {
-    return (
-      <div className="min-h-screen flex items-center justify-center bg-corporateNavy text-white">
-        Loading site content...
-      </div>
-    );
-  }
-
   return (
-    <div className="min-h-screen bg-gradient-to-br from-[#0a0f1a] via-[#0f172a] to-[#1e1b4b] text-white font-sans overflow-x-hidden selection:bg-brandMint selection:text-corporateNavy">
+    <div
+      style={{ backgroundColor: WEB_BRAND_COLORS.darkBg }}
+      className="min-h-screen bg-gradient-to-br from-[#090d16] via-[#0f172a] to-[#1e1b4b] text-white font-sans overflow-x-hidden selection:bg-brandMint selection:text-corporateNavy"
+    >
       <SiteNavbar />
-      <HeroSection content={content} />
+      <HeroSection content={content} defaultHero={WEB_HERO_COPY} />
       <AppEcosystemSection />
       <AboutSection content={content} />
       <EmployersGate content={content} />
@@ -60,11 +55,11 @@ if (loading) {
               <div className="flex items-center gap-2 mb-3">
                 <span className="text-xl font-black text-white tracking-tight">OGA<span className="text-brandMint">DRIVER</span></span>
               </div>
-              <p className="text-xs text-slate-400 leading-relaxed mb-4">
-                OgaDriver is an enterprise mobility and driver-matching technology platform connecting verified, vetted professional drivers with private car owners, corporate fleets, and executive transport needs across Nigeria.
+              <p className="text-xs text-slate-300 leading-relaxed mb-4">
+                <strong>OgaDriver is a Product of Cejmart Island Int'l Ltd.</strong> OgaDriver is an enterprise mobility and driver-matching technology platform connecting verified, vetted professional drivers with private car owners, corporate fleets, and executive transport needs across Nigeria.
               </p>
-              <div className="inline-block px-3 py-1.5 rounded-lg bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 text-xs font-semibold">
-                A Product of Cejmart Island Int'l Ltd
+              <div className="inline-block px-3 py-1.5 rounded-lg bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 text-xs font-bold">
+                OgaDriver is a Product of Cejmart Island Int'l Ltd
               </div>
             </div>
 

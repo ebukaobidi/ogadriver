@@ -55,7 +55,7 @@ class ReferralController extends Controller
             ['balance' => 0, 'available_balance' => 0, 'currency' => 'NGN']
         );
 
-        $loyaltyPoints = \App\Models\LoyaltyPoint::where('user_id', $user->id)->value('points_balance') ?? 0;
+        $loyaltyPoints = \App\Models\LoyaltyPoint::where('user_id', $user->id)->value('points') ?? 1000;
 
         $referralList = \App\Models\Referral::with('referred:id,name,email,role_id,created_at')
             ->where('referrer_id', $user->id)

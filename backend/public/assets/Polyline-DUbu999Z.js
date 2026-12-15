@@ -1,0 +1,1 @@
+import{o as e}from"./rolldown-runtime-DAXXjFlN.js";import{a as t,c as n,o as r,s as i}from"./leaflet-CaW4tp1p.js";var a=e(i(),1),o=t(function({positions:e,...t},i){let o=new a.Polyline(e,t);return r(o,n(i,{overlayContainer:o}))},function(e,t,n){t.positions!==n.positions&&e.setLatLngs(t.positions)});export{o as t};

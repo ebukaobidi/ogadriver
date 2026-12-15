@@ -9,7 +9,6 @@ import DriverLoginScreen from './src/screens/driver/DriverLoginScreen';
 import DriverRegisterScreen from './src/screens/driver/DriverRegisterScreen';
 import DriverStatusScreen from './src/screens/driver/DriverStatusScreen';
 import DriverApplicationReviewScreen from './src/screens/driver/DriverApplicationReviewScreen';
-import OnboardingScreen from './src/screens/shared/OnboardingScreen';
 import AppSettingsScreen from './src/screens/shared/AppSettingsScreen';
 import notificationService, { registerForPushNotificationsAsync } from './src/services/notifications';
 import AppControlReceiver from './src/components/AppControlReceiver';
@@ -106,26 +105,33 @@ export default function AppDriver() {
       <ThemeProvider>
         <NavigationContainer theme={colorScheme === 'dark' ? customDarkTheme : customLightTheme}>
           <AppControlReceiver>
-            <Stack.Navigator screenOptions={{ headerShown: false }}>
-              <Stack.Screen
-                name="Main"
-                component={DriverNavigator}
-                initialParams={{ onLogout: handleLogout }}
-              />
-              <Stack.Screen
-                name="Login"
-                component={DriverLoginScreen}
-                initialParams={{ onLogin: handleLogin }}
-              />
-              <Stack.Screen
-                name="Register"
-                component={DriverRegisterScreen}
-                initialParams={{ onLogin: handleLogin }}
-              />
-              <Stack.Screen name="DriverStatus" component={DriverStatusScreen} />
-              <Stack.Screen name="DriverApplicationReview" component={DriverApplicationReviewScreen} />
-              <Stack.Screen name="Onboarding" component={OnboardingScreen} />
-              <Stack.Screen name="AppSettings" component={AppSettingsScreen} />
+            <Stack.Navigator screenOptions={{ headerShown: false }} initialRouteName={isAuthenticated ? "Main" : "Login"}>
+              {!isAuthenticated ? (
+                <>
+                  <Stack.Screen
+                    name="Login"
+                    component={DriverLoginScreen}
+                    initialParams={{ onLogin: handleLogin }}
+                  />
+                  <Stack.Screen
+                    name="Register"
+                    component={DriverRegisterScreen}
+                    initialParams={{ onLogin: handleLogin }}
+                  />
+                  <Stack.Screen name="DriverStatus" component={DriverStatusScreen} />
+                  <Stack.Screen name="DriverApplicationReview" component={DriverApplicationReviewScreen} />
+                  <Stack.Screen name="AppSettings" component={AppSettingsScreen} />
+                </>
+              ) : (
+                <>
+                  <Stack.Screen
+                    name="Main"
+                    component={DriverNavigator}
+                    initialParams={{ onLogout: handleLogout }}
+                  />
+                  <Stack.Screen name="AppSettings" component={AppSettingsScreen} />
+                </>
+              )}
             </Stack.Navigator>
           </AppControlReceiver>
         </NavigationContainer>

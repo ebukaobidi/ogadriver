@@ -9,7 +9,7 @@ export default function VipFleetTab() {
       </div>
       <h2 className="text-2xl font-black text-white">VIP Fleet Management</h2>
       <p className="text-slate-400 text-sm max-w-xs mx-auto">
-        Armored convoys, executive chauffeurs, and stealth routing.
+        Armored convoys, executive drivers, and stealth routing.
       </p>
 
       {/* NDA Alert Block */}

@@ -26,20 +26,50 @@ class AdminMobileConfigController extends Controller
             'force_update_message' => 'Please update to the latest version to continue.',
         ];
 
-        // Merge OgaPoints & Mobile Features from ApiSetting
+        // Merge OgaPoints, Ride Preferences & Mobile Features from ApiSetting
         $loyaltySettings = \App\Models\ApiSetting::getByCategory('loyalty')->toArray();
         $generalSettings = \App\Models\ApiSetting::getByCategory('general')->toArray();
+        $mobileSettings = \App\Models\ApiSetting::getByCategory('mobile_features')->toArray();
 
         $merged = array_merge($configData, [
+            // Loyalty & Rewards
             'points_earn_per_100' => (int) ($loyaltySettings['pointsEarnRatePer100'] ?? 1),
             'trip_completion_bonus_points' => (int) ($loyaltySettings['tripCompletionBonusPoints'] ?? 50),
             'max_discount_cap_percent' => (int) ($loyaltySettings['maxPointsDiscountPercentPerRide'] ?? 20),
             'min_points_to_redeem' => (int) ($loyaltySettings['minPointsToRedeem'] ?? 500),
             'max_daily_points_redeem' => (int) ($loyaltySettings['maxPointsRedeemPerDay'] ?? 5000),
+
+            // Emergency & Hotlines
             'concierge_hotline' => $generalSettings['mobileConciergeHotline'] ?? '+234 800 642 3748',
             'emergency_sos_hotline' => $generalSettings['mobileSosEmergencyHotline'] ?? '112 / +234 800 767 9111',
             'gift_funds_enabled' => (bool) ($generalSettings['mobileGiftFundsEnabled'] ?? true),
             'max_gift_transfer_daily' => (int) ($generalSettings['mobileMaxGiftTransferPerDay'] ?? 50000),
+
+            // Ride Preferences (System-wide switches)
+            'enable_ac_preference' => filter_var($mobileSettings['enable_ac_preference'] ?? true, FILTER_VALIDATE_BOOLEAN),
+            'enable_quiet_ride_preference' => filter_var($mobileSettings['enable_quiet_ride_preference'] ?? true, FILTER_VALIDATE_BOOLEAN),
+            'enable_pet_friendly_preference' => filter_var($mobileSettings['enable_pet_friendly_preference'] ?? true, FILTER_VALIDATE_BOOLEAN),
+            'enable_female_driver_preference' => filter_var($mobileSettings['enable_female_driver_preference'] ?? true, FILTER_VALIDATE_BOOLEAN),
+            'enable_corporate_account_preference' => filter_var($mobileSettings['enable_corporate_account_preference'] ?? true, FILTER_VALIDATE_BOOLEAN),
+
+            // Driver Features
+            'instant_cashout_enabled' => filter_var($mobileSettings['instant_cashout_enabled'] ?? true, FILTER_VALIDATE_BOOLEAN),
+            'fuel_loan_enabled' => filter_var($mobileSettings['fuel_loan_enabled'] ?? true, FILTER_VALIDATE_BOOLEAN),
+            'driver_copilot_enabled' => filter_var($mobileSettings['driver_copilot_enabled'] ?? true, FILTER_VALIDATE_BOOLEAN),
+            'weekly_sprints_enabled' => filter_var($mobileSettings['weekly_sprints_enabled'] ?? true, FILTER_VALIDATE_BOOLEAN),
+            'vehicle_inspection_enabled' => filter_var($mobileSettings['vehicle_inspection_enabled'] ?? true, FILTER_VALIDATE_BOOLEAN),
+            'road_simulator_enabled' => filter_var($mobileSettings['road_simulator_enabled'] ?? true, FILTER_VALIDATE_BOOLEAN),
+            'perk_qr_enabled' => filter_var($mobileSettings['perk_qr_enabled'] ?? true, FILTER_VALIDATE_BOOLEAN),
+
+            // Hirer / Passenger Features
+            'fare_negotiation_enabled' => filter_var($mobileSettings['fare_negotiation_enabled'] ?? true, FILTER_VALIDATE_BOOLEAN),
+            'intermediate_stops_enabled' => filter_var($mobileSettings['intermediate_stops_enabled'] ?? true, FILTER_VALIDATE_BOOLEAN),
+            'beneficiary_booking_enabled' => filter_var($mobileSettings['beneficiary_booking_enabled'] ?? true, FILTER_VALIDATE_BOOLEAN),
+            'vip_fleet_hire_enabled' => filter_var($mobileSettings['vip_fleet_hire_enabled'] ?? true, FILTER_VALIDATE_BOOLEAN),
+            'enable_hire_marketplace' => filter_var($mobileSettings['enable_hire_marketplace'] ?? true, FILTER_VALIDATE_BOOLEAN),
+            'enable_trip_preferences' => filter_var($mobileSettings['enable_trip_preferences'] ?? true, FILTER_VALIDATE_BOOLEAN),
+            'enable_driver_radio' => filter_var($mobileSettings['enable_driver_radio'] ?? true, FILTER_VALIDATE_BOOLEAN),
+            'enable_in_app_wallet' => filter_var($mobileSettings['enable_in_app_wallet'] ?? false, FILTER_VALIDATE_BOOLEAN),
         ]);
 
         return response()->json(['success' => true, 'data' => $merged]);
@@ -91,6 +121,37 @@ class AdminMobileConfigController extends Controller
                 \App\Models\ApiSetting::setValue($settingKey, (string) $request->input($reqKey), 'general', false, 'Mobile Control');
             }
         }
+
+        // Save Ride Preferences & App Feature switches
+        $mobileFeatureKeys = [
+            'enable_ac_preference',
+            'enable_quiet_ride_preference',
+            'enable_pet_friendly_preference',
+            'enable_female_driver_preference',
+            'enable_corporate_account_preference',
+            'instant_cashout_enabled',
+            'fuel_loan_enabled',
+            'driver_copilot_enabled',
+            'weekly_sprints_enabled',
+            'vehicle_inspection_enabled',
+            'road_simulator_enabled',
+            'perk_qr_enabled',
+            'fare_negotiation_enabled',
+            'intermediate_stops_enabled',
+            'beneficiary_booking_enabled',
+            'vip_fleet_hire_enabled',
+            'enable_hire_marketplace',
+            'enable_trip_preferences',
+            'enable_driver_radio',
+            'enable_in_app_wallet',
+        ];
+
+        foreach ($mobileFeatureKeys as $key) {
+            if ($request->has($key)) {
+                $val = filter_var($request->input($key), FILTER_VALIDATE_BOOLEAN) ? 'true' : 'false';
+                \App\Models\ApiSetting::setValue($key, $val, 'mobile_features', false, 'Mobile Feature Switch');
+            }
+        }
         
         // Clear caches
         Cache::forget('mobile_app_config');
@@ -120,23 +181,38 @@ class AdminMobileConfigController extends Controller
      */
     public function getMobileLogs(Request $request)
     {
-        // Activity log automatically created by spatie/laravel-activitylog
-        // Filter by log_name 'mobile_api' or standard
-        $query = Activity::with('causer');
-        
-        if ($request->has('event')) {
-            $query->where('event', $request->event);
-        }
-        
-        if ($request->has('causer_id')) {
-            $query->where('causer_id', $request->causer_id);
+        try {
+            if (class_exists(\Spatie\Activitylog\Models\Activity::class) && \Illuminate\Support\Facades\Schema::hasTable('activity_log')) {
+                $query = \Spatie\Activitylog\Models\Activity::with('causer');
+                
+                if ($request->has('event')) {
+                    $query->where('event', $request->event);
+                }
+                
+                if ($request->has('causer_id')) {
+                    $query->where('causer_id', $request->causer_id);
+                }
+
+                $logs = $query->orderBy('created_at', 'desc')->paginate(50);
+
+                return response()->json([
+                    'success' => true,
+                    'data' => $logs
+                ]);
+            }
+        } catch (\Throwable $e) {
+            \Log::warning("Activity log query error: " . $e->getMessage());
         }
 
-        $logs = $query->orderBy('created_at', 'desc')->paginate(50);
-
+        // Return empty paginated structure safely
         return response()->json([
             'success' => true,
-            'data' => $logs
+            'data' => [
+                'data' => [],
+                'total' => 0,
+                'current_page' => 1,
+                'last_page' => 1,
+            ]
         ]);
     }
 }

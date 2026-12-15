@@ -361,55 +361,34 @@ class GuarantorVerificationService
             ->latest()
             ->first();
 
+        // Containment: do NOT auto-verify guarantors using simulated scores; require manual review.
         if ($verification) {
             $verification->update([
                 'transcript' => $transcript,
                 'answers' => $answers,
                 'duration' => $duration,
-                'certification_score' => $avgScore,
-                'analysis' => ['categories' => $categories],
-                'verified' => $avgScore >= 75,
-                'verified_at' => $avgScore >= 75 ? now() : null,
+                'certification_score' => null,
+                'analysis' => ['mode' => 'manual_review_required', 'is_simulated' => true],
+                'verified' => false,
+                'verified_at' => null,
             ]);
-
-            if ($avgScore >= 75) {
-                $guarantor = Guarantor::find($guarantorId);
-                if ($guarantor) {
-                    $guarantor->update([
-                        'is_verified' => true,
-                        'verified_at' => now(),
-                    ]);
-                    
-                    // Also update driver's quick status fields if applicable
-                    $driver = $guarantor->driver;
-                    if ($driver) {
-                        $guarantors = $driver->guarantors;
-                        $firstGuarantor = $guarantors->first();
-                        $secondGuarantor = $guarantors->skip(1)->first();
-                        
-                        if ($firstGuarantor && $firstGuarantor->id == $guarantorId) {
-                            $driver->update(['guarantor_a_status' => 'verified']);
-                        } elseif ($secondGuarantor && $secondGuarantor->id == $guarantorId) {
-                            $driver->update(['guarantor_b_status' => 'verified']);
-                        }
-                    }
-                }
-            }
         }
 
         return [
             'success' => true,
+            'is_simulated' => true,
+            'status' => 'manual_review_required',
             'analysis' => [
-                'categories' => $categories,
+                'categories' => [],
                 'recommendations' => [
                     [
-                        'type' => $avgScore >= 75 ? 'approve' : 'review',
-                        'title' => $avgScore >= 75 ? 'Approve Guarantor' : 'Manual Review Required',
-                        'description' => $avgScore >= 75 ? 'Guarantor demonstrates strong reliability' : 'Some concerns detected in transcript'
+                        'type' => 'review',
+                        'title' => 'Manual Review Required',
+                        'description' => 'Automated AI voice scoring is pending integration; an administrator must review this guarantor record.',
                     ]
                 ]
             ],
-            'certification_score' => $avgScore
+            'certification_score' => null,
         ];
     }
 

@@ -5,55 +5,60 @@ namespace App\Services;
 use App\Models\LoyaltyPoint;
 use App\Models\LoyaltyTransaction;
 use App\Models\User;
+use Illuminate\Support\Facades\DB;
 
 class LoyaltyService
 {
     /**
-     * Award loyalty points to a user
+     * Award loyalty points to a user (atomic with row lock)
      */
     public function awardPoints(User $user, int $points, string $description): void
     {
         if ($points <= 0) return;
 
-        // Create or update the total points
-        $loyalty = LoyaltyPoint::firstOrCreate(
-            ['user_id' => $user->id],
-            ['points' => 0]
-        );
+        DB::transaction(function () use ($user, $points, $description) {
+            $loyalty = LoyaltyPoint::where('user_id', $user->id)->lockForUpdate()->first();
+            if (!$loyalty) {
+                $loyalty = LoyaltyPoint::create(['user_id' => $user->id, 'points' => 0]);
+            }
 
-        $loyalty->points += $points;
-        $loyalty->save();
+            $loyalty->points += $points;
+            $loyalty->save();
 
-        // Log the transaction
-        LoyaltyTransaction::create([
-            'user_id' => $user->id,
-            'points' => $points,
-            'type' => 'earned',
-            'description' => $description,
-        ]);
+            LoyaltyTransaction::create([
+                'user_id' => $user->id,
+                'points' => $points,
+                'type' => 'earned',
+                'description' => $description,
+            ]);
+        });
     }
 
     /**
-     * Redeem loyalty points
+     * Redeem loyalty points (atomic with row lock)
      */
     public function redeemPoints(User $user, int $points, string $description): bool
     {
-        $loyalty = LoyaltyPoint::where('user_id', $user->id)->first();
+        if ($points <= 0) return false;
 
-        if (!$loyalty || $loyalty->points < $points) {
-            return false;
-        }
+        return DB::transaction(function () use ($user, $points, $description) {
+            $loyalty = LoyaltyPoint::where('user_id', $user->id)->lockForUpdate()->first();
 
-        $loyalty->points -= $points;
-        $loyalty->save();
+            if (!$loyalty || $loyalty->points < $points) {
+                return false;
+            }
 
-        LoyaltyTransaction::create([
-            'user_id' => $user->id,
-            'points' => $points,
-            'type' => 'redeemed',
-            'description' => $description,
-        ]);
+            $loyalty->points -= $points;
+            $loyalty->save();
 
-        return true;
+            LoyaltyTransaction::create([
+                'user_id' => $user->id,
+                'points' => $points,
+                'type' => 'redeemed',
+                'description' => $description,
+            ]);
+
+            return true;
+        });
     }
 }

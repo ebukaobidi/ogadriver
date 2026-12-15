@@ -11,14 +11,22 @@ class Subscription extends Model
 
     protected $fillable = [
         'user_id',
+        'subscription_plan_id',
         'type',
+        'service_category',
         'status',
         'amount',
         'currency',
         'payment_method',
+        'payment_status',
+        'entitlement_source',
+        'authorization_reference',
         'payment_reference',
+        'transaction_id',
         'starts_at',
         'ends_at',
+        'revoked_at',
+        'refunded_at',
         'auto_renew',
         'features',
     ];
@@ -29,6 +37,9 @@ class Subscription extends Model
             'amount' => 'decimal:2',
             'starts_at' => 'datetime',
             'ends_at' => 'datetime',
+            'revoked_at' => 'datetime',
+            'refunded_at' => 'datetime',
+            'auto_renew' => 'boolean',
             'features' => 'array',
         ];
     }
@@ -38,19 +49,43 @@ class Subscription extends Model
         return $this->belongsTo(User::class);
     }
 
+    public function plan()
+    {
+        return $this->belongsTo(SubscriptionPlan::class, 'subscription_plan_id');
+    }
+
+    public function transaction()
+    {
+        return $this->belongsTo(Transaction::class, 'transaction_id');
+    }
+
     public function isActive(): bool
     {
-        return $this->status === 'active' && $this->ends_at > now();
+        $now = now();
+        if ($this->status !== 'active' || !empty($this->revoked_at) || !empty($this->refunded_at)) {
+            return false;
+        }
+        if ($this->starts_at && $this->starts_at->gt($now)) {
+            return false;
+        }
+        return $this->ends_at !== null && $this->ends_at->gt($now);
     }
 
     public function isExpired(): bool
     {
-        return $this->ends_at < now();
+        return $this->ends_at !== null && $this->ends_at->lte(now());
     }
 
     public function scopeActive($query)
     {
-        return $query->where('status', 'active')->where('ends_at', '>', now());
+        $now = now();
+        return $query->where('status', 'active')
+            ->whereNull('revoked_at')
+            ->whereNull('refunded_at')
+            ->where(function ($q) use ($now) {
+                $q->whereNull('starts_at')->orWhere('starts_at', '<=', $now);
+            })
+            ->where('ends_at', '>', $now);
     }
 
     public function scopeOfType($query, string $type)

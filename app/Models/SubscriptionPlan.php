@@ -11,6 +11,7 @@ class SubscriptionPlan extends Model
 
     protected $fillable = [
         'target_role',
+        'driver_category',
         'name',
         'price',
         'period',

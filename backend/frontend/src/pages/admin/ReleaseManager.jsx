@@ -60,7 +60,7 @@ const ReleaseManager = () => {
     setSaving(true);
     setMessage('');
     try {
-      await api.post('/admin/settings/general', features);
+      await api.put('/admin/settings/general', features);
       setMessage('Feature flags synchronized across the global network.');
       setTimeout(() => setMessage(''), 4000);
     } catch (err) {
@@ -75,7 +75,7 @@ const ReleaseManager = () => {
     setSaving(true);
     setMessage('');
     try {
-      await api.post('/admin/settings/general', {
+      await api.put('/admin/settings/general', {
         app_version: updateData.target_version,
         app_release_notes: updateData.release_notes,
         app_force_update: updateData.force_update

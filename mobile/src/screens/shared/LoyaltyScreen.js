@@ -7,7 +7,7 @@ import loyaltyService from '../../services/loyaltyService';
 
 export default function LoyaltyScreen({ navigation }) {
   const { isDark, themeColors } = useTheme();
-  const [points, setPoints] = useState(1250);
+  const [points, setPoints] = useState(0);
   const [history, setHistory] = useState([]);
   const [refreshing, setRefreshing] = useState(false);
   const [adminConfig, setAdminConfig] = useState({
@@ -109,7 +109,7 @@ export default function LoyaltyScreen({ navigation }) {
             OgaPoints & Rewards
           </Text>
           <View className="ml-2 px-1.5 py-0.5 rounded bg-emerald-500/10 border border-emerald-500/30">
-            <Text className="text-[9px] font-normal uppercase text-emerald-500 tracking-wider">
+            <Text style={{ letterSpacing: 0.45 }} className="text-[9px] font-normal uppercase text-emerald-500">
               Ride For Less
             </Text>
           </View>
@@ -157,12 +157,12 @@ export default function LoyaltyScreen({ navigation }) {
 
           <View className="px-3 py-1 rounded-full bg-white/10 border border-white/15 flex-row items-center mb-2">
             <Ionicons name="sparkles" size={12} color="#34d399" style={{ marginRight: 4 }} />
-            <Text className="text-emerald-300 font-normal text-[10px] uppercase tracking-widest">
+            <Text style={{ letterSpacing: 1 }} className="text-emerald-300 font-normal text-[10px] uppercase">
               Available Ride Credits
             </Text>
           </View>
 
-          <Text className="text-white text-5xl font-normal tracking-tight mb-1">
+          <Text style={{ letterSpacing: -1.2 }} className="text-white text-5xl font-normal mb-1">
             {points.toLocaleString()}
           </Text>
 
@@ -179,7 +179,7 @@ export default function LoyaltyScreen({ navigation }) {
             className="flex-row items-center px-3 py-1 rounded-full border"
           >
             <Ionicons name="ribbon" size={14} color={tier.color} style={{ marginRight: 4 }} />
-            <Text style={{ color: tier.color }} className="font-normal text-xs uppercase tracking-wider">
+            <Text style={{ color: tier.color , letterSpacing: 0.6 }} className="font-normal text-xs uppercase">
               {tier.name} Tier Member
             </Text>
           </View>
@@ -194,7 +194,7 @@ export default function LoyaltyScreen({ navigation }) {
           className="border rounded-2xl p-4 mb-5 shadow-sm"
         >
           <View className="flex-row justify-between items-center mb-2">
-            <Text style={{ color: isDark ? '#ffffff' : '#0f172a' }} className="font-normal text-xs tracking-tight">
+            <Text style={{ color: isDark ? '#ffffff' : '#0f172a' , letterSpacing: -0.3 }} className="font-normal text-xs">
               Tier Progress
             </Text>
             <Text className="text-emerald-500 font-normal text-xs">
@@ -223,7 +223,7 @@ export default function LoyaltyScreen({ navigation }) {
         {/* REDEEM POINTS FOR RIDES (KEY USER FEATURE) */}
         <View className="mb-5">
           <View className="flex-row items-center justify-between mb-2.5 px-1">
-            <Text style={{ color: isDark ? '#ffffff' : '#0f172a' }} className="font-normal text-sm tracking-tight">
+            <Text style={{ color: isDark ? '#ffffff' : '#0f172a' , letterSpacing: -0.35 }} className="font-normal text-sm">
               Redeem Points for Rides
             </Text>
             <Text style={{ color: isDark ? '#94a3b8' : '#64748b' }} className="text-xs font-normal">
@@ -247,7 +247,7 @@ export default function LoyaltyScreen({ navigation }) {
               },
               {
                 pts: 2500,
-                value: '₦2,500 Chauffeur Credit',
+                value: '₦2,500 Driver Hire Credit',
                 desc: 'Dedicated daily driver discount pegged to platform profit buffer.',
                 icon: 'briefcase-outline',
               },

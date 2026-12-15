@@ -7,7 +7,7 @@ const HeroSection = ({ content }) => {
         {
             image: "/images/hero/nigerian_chauffeur_1784366918845.png",
             name: "Emeka Okonkwo",
-            role: "Executive Chauffeur",
+            role: "Executive Driver",
             experience: "8 years",
             license: "Class E",
             location: "Lagos",
@@ -160,7 +160,7 @@ const HeroSection = ({ content }) => {
                                         {selectedOperator.verified && (
                                             <div className="mt-6 flex items-center gap-2 bg-brandMint/10 border border-brandMint/30 rounded-xl px-4 py-3">
                                                 <ShieldCheck className="w-5 h-5 text-brandMint" />
-                                                <span className="text-brandMint font-bold text-sm">Verified Operative</span>
+                                                <span className="text-brandMint font-bold text-sm">Verified Driver</span>
                                             </div>
                                         )}
                                     </div>
@@ -211,6 +211,13 @@ const HeroSection = ({ content }) => {
                                     </div>
                                 </>
                             )}
+                        </div>
+                        {/* Below the Slide: Corporate Attribution */}
+                        <div className="mt-3 text-center">
+                            <p className="inline-flex items-center gap-2 rounded-xl border border-brandMint/30 bg-slate-950/80 px-4 py-2 text-xs sm:text-sm font-semibold text-slate-200 shadow-md">
+                                <ShieldCheck className="w-4 h-4 text-brandMint shrink-0" />
+                                <span>OgaDriver is a Product of <strong className="text-brandMint">Cejmart Island Int'l Ltd</strong></span>
+                            </p>
                         </div>
                     </div>
 
@@ -268,11 +275,14 @@ const HeroSection = ({ content }) => {
                         </div>
 
                         {/* CTAs */}
-                        <div className="flex flex-wrap items-center gap-6 pt-4">
-                            <button onClick={() => navigate('/register')} className="rounded-2xl bg-gradient-to-r from-brandMint to-emerald-500 hover:from-emerald-400 hover:to-brandMint px-8 py-4 text-sm font-black text-slate-950 transition-all flex items-center gap-2 shadow-lg shadow-emerald-500/30 hover:shadow-emerald-500/50 transform hover:-translate-y-1 hover:scale-105">
-                                <span>RECRUIT ELITE DRIVERS NOW</span>
+                        <div className="flex flex-wrap items-center gap-4 pt-4">
+                            <a href="/download/hirer" download="OgaDriver-RideHire.apk" className="rounded-2xl bg-gradient-to-r from-brandMint to-emerald-500 hover:from-emerald-400 hover:to-brandMint px-7 py-4 text-sm font-black text-slate-950 transition-all flex items-center gap-2 shadow-lg shadow-emerald-500/30 hover:shadow-emerald-500/50 transform hover:-translate-y-1 hover:scale-105">
+                                <span>DOWNLOAD RIDE / HIRE APP</span>
                                 <ArrowRight className="w-5 h-5 text-slate-950" />
-                            </button>
+                            </a>
+                            <a href="/download/partner" download="OgaDriver-Partner.apk" className="rounded-2xl bg-slate-900/90 hover:bg-slate-800 border border-brandMint/40 px-6 py-4 text-sm font-black text-brandMint transition-all flex items-center gap-2 shadow-lg">
+                                <span>DOWNLOAD PARTNER APP</span>
+                            </a>
 
                             <div className="flex gap-2 bg-slate-900/80 backdrop-blur-sm border border-slate-800 rounded-lg p-1.5">
                                 <button onClick={() => setCurrentSlide((prev) => (prev - 1 + operators.length) % operators.length)} className="p-2 rounded-md hover:bg-slate-800 text-slate-400 hover:text-white transition-all">

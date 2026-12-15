@@ -426,7 +426,7 @@ export default function DriverAssessmentScreen({ navigation }) {
           borderColor: '#dc2626',
           icon: 'walk-outline'
         },
-        question: 'What is a chauffeur legally required to do when seeing this Pedestrian Crossing sign?',
+        question: 'What is a driver legally required to do when seeing this Pedestrian Crossing sign?',
         options: [
           'Slow down and come to a complete stop if any pedestrian is crossing or waiting to cross.',
           'Honk the horn continuously to warn pedestrians not to step into the roadway.',
@@ -488,7 +488,7 @@ export default function DriverAssessmentScreen({ navigation }) {
           borderColor: '#dc2626',
           icon: 'git-network-outline'
         },
-        question: 'How should a professional chauffeur negotiate a roadway marked with this Double Bend sign?',
+        question: 'How should a professional driver negotiate a roadway marked with this Double Bend sign?',
         options: [
           'Accelerate aggressively into the first bend to slide through the second.',
           'Shift the transmission into neutral to freewheel through both corners.',
@@ -599,7 +599,7 @@ export default function DriverAssessmentScreen({ navigation }) {
           'Severe passenger discomfort, suspension damage, scraping chassis, and potential loss of steering control.'
         ],
         correct: 3,
-        explanation: 'Speed humps calm traffic in residential/school zones. Chauffeurs must brake smoothly to maintain VIP comfort and vehicle integrity.'
+        explanation: 'Speed humps calm traffic in residential/school zones. Drivers must brake smoothly to maintain VIP comfort and vehicle integrity.'
       }
     ],
 
@@ -615,7 +615,7 @@ export default function DriverAssessmentScreen({ navigation }) {
           'Turn up the radio volume to drown out their comments.'
         ],
         correct: 0,
-        explanation: 'Executive chauffeurs maintain composure, empathize respectfully, and ensure a calm cabin atmosphere.'
+        explanation: 'Professional drivers maintain composure, empathize respectfully, and ensure a calm cabin atmosphere.'
       },
       {
         id: 102,
@@ -627,7 +627,7 @@ export default function DriverAssessmentScreen({ navigation }) {
           'No preparation needed if the vehicle was washed two days ago.'
         ],
         correct: 0,
-        explanation: 'A clean, odor-neutral, climate-controlled cabin is standard for 5-star chauffeur service.'
+        explanation: 'A clean, odor-neutral, climate-controlled cabin is standard for 5-star driver service.'
       },
       {
         id: 103,
@@ -766,20 +766,13 @@ export default function DriverAssessmentScreen({ navigation }) {
       const res = await simulatorService.getLeaderboard(difficulty.toLowerCase());
       if (res?.success && Array.isArray(res.data)) {
         setLeaderboard(res.data);
+      } else if (Array.isArray(res?.data?.data)) {
+        setLeaderboard(res.data.data);
       } else {
-        setLeaderboard([
-          { id: 1, name: 'Chinedu Eze', score: 100, difficulty: difficulty, completed_at: '2026-10-10' },
-          { id: 2, name: 'Babatunde Alao', score: 95, difficulty: difficulty, completed_at: '2026-10-11' },
-          { id: 3, name: 'Emeka Nwosu', score: 90, difficulty: difficulty, completed_at: '2026-10-12' },
-          { id: 4, name: 'Ibrahim Danladi', score: 85, difficulty: difficulty, completed_at: '2026-10-12' },
-        ]);
+        setLeaderboard([]);
       }
     } catch (e) {
-      setLeaderboard([
-        { id: 1, name: 'Chinedu Eze', score: 100, difficulty: difficulty, completed_at: '2026-10-10' },
-        { id: 2, name: 'Babatunde Alao', score: 95, difficulty: difficulty, completed_at: '2026-10-11' },
-        { id: 3, name: 'Emeka Nwosu', score: 90, difficulty: difficulty, completed_at: '2026-10-12' },
-      ]);
+      setLeaderboard([]);
     } finally {
       setLoadingLeaderboard(false);
     }
@@ -1039,7 +1032,7 @@ export default function DriverAssessmentScreen({ navigation }) {
                         <Ionicons name="ribbon" size={18} color={themeStyles.brandGreen} className="mr-2" />
                         <View className="flex-1 ml-2">
                           <Text style={{ color: themeStyles.brandGreen, fontSize: 12, fontWeight: 'normal' }}>
-                            Accredited Chauffeur Rating
+                            Certified Driver Rating
                           </Text>
                           <Text style={{ color: themeStyles.subText, fontSize: 10, fontWeight: 'normal', marginTop: 1 }}>
                             High Score: {driverCertificate.score}% • Tier: {String(driverCertificate.difficulty || 'Beginner').toUpperCase()}
@@ -1206,7 +1199,7 @@ export default function DriverAssessmentScreen({ navigation }) {
                   {loading ? (
                     <ActivityIndicator color="#090d16" />
                   ) : (
-                    <Text className="text-slate-950 text-sm uppercase tracking-wider font-normal">
+                    <Text style={{ letterSpacing: 0.7 }} className="text-slate-950 text-sm uppercase font-normal">
                       Start Interactive Simulation
                     </Text>
                   )}
@@ -1225,7 +1218,7 @@ export default function DriverAssessmentScreen({ navigation }) {
                 <View className="flex-row items-center justify-between mb-3">
                   <View>
                     <Text style={{ color: themeStyles.primaryText, fontSize: 16, fontWeight: 'normal' }}>
-                      Top Certified Chauffeurs
+                      Top Certified Drivers
                     </Text>
                     <Text style={{ color: themeStyles.subText, fontSize: 12, fontWeight: 'normal', marginTop: 1 }}>
                       Nationwide performance ranking in {difficulty}
@@ -1286,7 +1279,7 @@ export default function DriverAssessmentScreen({ navigation }) {
                               {item.name}
                             </Text>
                             <Text style={{ color: themeStyles.subText, fontSize: 10, fontWeight: 'normal', marginTop: 1 }}>
-                              Accredited Chauffeur
+                              Certified Driver
                             </Text>
                           </View>
                         </View>
@@ -1389,7 +1382,7 @@ export default function DriverAssessmentScreen({ navigation }) {
                   • +15 Platform Merit Rating boost{'\n'}
                   • Priority Dispatch Queue for Executive & VIP trips{'\n'}
                   • Qualification merit towards 0% Instant Fuel Advances{'\n'}
-                  • Chauffeur Safety Badge displayed on your profile
+                  • Driver Safety Badge displayed on your profile
                 </Text>
               </View>
             )}
@@ -1400,7 +1393,7 @@ export default function DriverAssessmentScreen({ navigation }) {
               style={{ backgroundColor: themeStyles.brandGreen }}
               className="w-full py-3.5 rounded-2xl items-center justify-center mb-3"
             >
-              <Text className="text-slate-950 text-xs uppercase tracking-wider font-normal">
+              <Text style={{ letterSpacing: 0.6 }} className="text-slate-950 text-xs uppercase font-normal">
                 Retake Simulation
               </Text>
             </TouchableOpacity>

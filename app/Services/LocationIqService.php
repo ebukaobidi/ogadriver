@@ -13,8 +13,8 @@ class LocationIqService
 
     public function __construct()
     {
-        $this->apiKey = config('services.locationiq.api_key', env('LOCATIONIQ_API_KEY', 'pk.8ae3192c04f86a50c49464280dfb044e'));
-        $this->baseUrl = config('services.locationiq.base_url', env('LOCATIONIQ_BASE_URL', 'https://us1.locationiq.com/v1'));
+        $this->apiKey = (string) (config('services.locationiq.api_key') ?: env('LOCATIONIQ_API_KEY', ''));
+        $this->baseUrl = (string) (config('services.locationiq.base_url') ?: env('LOCATIONIQ_BASE_URL', 'https://us1.locationiq.com/v1'));
     }
 
     /**

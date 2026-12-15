@@ -30,7 +30,8 @@ import {
   Star,
   LayoutGrid,
   List as ListIcon,
-  Table as TableIcon
+  Table as TableIcon,
+  Car
 } from 'lucide-react';
 import { DirectoryView, ViewToggle } from '../../components/DirectoryView';
 
@@ -118,10 +119,26 @@ function UsersManagement() {
     setActiveDropdown(activeDropdown === userId ? null : userId);
   };
 
-  const getRoleBadge = (role) => {
+  const getRoleBadge = (role, user = null) => {
     switch (role) {
       case 'driver': 
-        return <span className="text-[10px] font-mono px-2 py-1 rounded uppercase font-bold tracking-widest bg-blue-500/10 text-blue-400 border border-blue-500/20 flex items-center gap-1 w-max"><User size={12}/> Operative</span>;
+        if (user?.has_vehicle || user?.driver_category === 'with_car') {
+          return (
+            <div className="flex flex-col gap-0.5">
+              <span className="text-[10px] font-mono px-2 py-0.5 rounded uppercase font-bold tracking-widest bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 flex items-center gap-1 w-max">
+                <Car size={11}/> Driver (With Car)
+              </span>
+              {user?.vehicle_summary && (
+                <span className="text-[9px] text-slate-400 font-mono truncate max-w-[140px]">{user.vehicle_summary}</span>
+              )}
+            </div>
+          );
+        }
+        return (
+          <span className="text-[10px] font-mono px-2 py-0.5 rounded uppercase font-bold tracking-widest bg-sky-500/10 text-sky-400 border border-sky-500/20 flex items-center gap-1 w-max">
+            <User size={11}/> Driver (No Car)
+          </span>
+        );
       case 'hirer': 
         return <span className="text-[10px] font-mono px-2 py-1 rounded uppercase font-bold tracking-widest bg-purple-500/10 text-purple-400 border border-purple-500/20 flex items-center gap-1 w-max"><Briefcase size={12}/> Employer</span>;
       case 'admin': 
@@ -272,7 +289,7 @@ function UsersManagement() {
                 className="bg-slate-950 border border-slate-800 text-white rounded-xl px-4 py-2 focus:outline-none focus:border-brandMint"
               >
                 <option value="all">All Roles</option>
-                <option value="driver">Operatives</option>
+                <option value="driver">Drivers</option>
                 <option value="hirer">Employers</option>
                 <option value="admin">Admins</option>
               </select>
@@ -391,7 +408,7 @@ function UsersManagement() {
                 </div>
                 
                 <div className="flex flex-wrap gap-2 mb-6">
-                  {getRoleBadge(user.role)}
+                  {getRoleBadge(user.role, user)}
                   {getStatusBadge(user.status)}
                 </div>
 
@@ -426,7 +443,7 @@ function UsersManagement() {
                 </div>
                 
                 <div className="flex items-center gap-4 min-w-[200px]">
-                  {getRoleBadge(user.role)}
+                  {getRoleBadge(user.role, user)}
                   {getStatusBadge(user.status)}
                 </div>
 
@@ -483,7 +500,7 @@ function UsersManagement() {
                   </div>
                 </td>
                 <td className="p-4">
-                  {getRoleBadge(user.role)}
+                  {getRoleBadge(user.role, user)}
                 </td>
                 <td className="p-4">
                   {getStatusBadge(user.status)}

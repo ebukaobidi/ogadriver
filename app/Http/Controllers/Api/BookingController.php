@@ -37,6 +37,8 @@ class BookingController extends Controller
             $query->where('driver_id', $user->driver->id);
         } elseif ($user->hirer) {
             $query->where('hirer_id', $user->hirer->id);
+        } elseif ($user->hasRole('admin') || $user->hasRole('super-admin') || $user->role?->slug === 'admin' || $user->role?->slug === 'super-admin' || in_array($user->role, ['admin', 'super-admin'])) {
+            // Admin can see all bookings
         } else {
             return response()->json([
                 'success' => false,
@@ -58,7 +60,7 @@ class BookingController extends Controller
     public function show(Request $request, string $id): JsonResponse
     {
         $user = $request->user();
-        $booking = Booking::with(['driver.user', 'hirer.user', 'job', 'review', 'handoverChecklist'])
+        $booking = Booking::with(['driver.user', 'driver.vehicle', 'hirer.user', 'job', 'review', 'handoverChecklist'])
             ->findOrFail($id);
 
         // Authorization
@@ -587,6 +589,18 @@ class BookingController extends Controller
         if (!is_array($special)) {
             $special = [];
         }
+
+        // Support explicit ride preferences passed from Mobile App or PWA
+        $ridePreferences = $request->input('ride_preferences') ?? $request->input('preferences');
+        if ($ridePreferences && is_array($ridePreferences)) {
+            $special['preferences'] = $ridePreferences;
+            if (isset($ridePreferences['ac'])) $special['air_conditioning'] = (bool) $ridePreferences['ac'];
+            if (isset($ridePreferences['quiet'])) $special['quiet_ride'] = (bool) $ridePreferences['quiet'];
+            if (isset($ridePreferences['petFriendly'])) $special['pet_friendly'] = (bool) $ridePreferences['petFriendly'];
+            if (isset($ridePreferences['femaleDriverOnly'])) $special['female_driver_only'] = (bool) $ridePreferences['femaleDriverOnly'];
+            if (isset($ridePreferences['corporateAccount'])) $special['corporate_account'] = (bool) $ridePreferences['corporateAccount'];
+        }
+
         if ($request->boolean('include_tolls') || stripos((string) $request->input('notes'), 'toll') !== false) {
             $special['include_tolls'] = true;
         }
@@ -731,7 +745,7 @@ class BookingController extends Controller
      */
     public function acceptBooking(string $id): JsonResponse
     {
-        $booking = Booking::with('driver')->findOrFail($id);
+        $booking = Booking::with(['driver.user', 'driver.vehicle', 'hirer.user'])->findOrFail($id);
         $user = auth()->user();
         $driverProfile = $user?->driver;
 
@@ -742,17 +756,147 @@ class BookingController extends Controller
             ], 403);
         }
 
-        // Open ride bid: first eligible driver claims it
-        if (!$booking->driver_id && in_array($booking->booking_mode, ['open_ride', null], true)) {
-            if (!$booking->isPending()) {
+        // Check vehicle requirement for on-demand rides
+        $isRide = in_array($booking->booking_mode, ['open_ride', 'ride', null], true);
+        $registeredVehicle = $driverProfile->vehicle;
+        if ($isRide && !$driverProfile->has_vehicle && !$registeredVehicle) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Drivers without a registered vehicle cannot accept on-demand ride requests.',
+            ], 403);
+        }
+
+        // Ticket F01: Delegate non-ride direct contracts to atomic CommercialTransactionService
+        // (handles idempotency replay FIRST, then in-transaction quote, ownership, schedule, and wallet checks)
+        if (!$isRide) {
+            $txService = app(\App\Services\CommercialTransactionService::class);
+            $idempotencyKey = request()->header('Idempotency-Key') ?: request()->input('idempotency_key');
+            $quoteId = request()->input('quote_id');
+            $txResult = $txService->executeDirectContractAcceptance(
+                $user,
+                $booking,
+                $idempotencyKey ? (string) $idempotencyKey : null,
+                $quoteId ? (string) $quoteId : null
+            );
+
+            if (!($txResult['success'] ?? false)) {
                 return response()->json([
                     'success' => false,
-                    'message' => 'Booking is not in pending status',
-                ], 400);
+                    'error_code' => $txResult['error_code'] ?? 'CONTRACT_ACCEPTANCE_REJECTED',
+                    'message' => $txResult['message'] ?? 'Unable to accept direct contract.',
+                    'blocking_reasons' => $txResult['blocking_reasons'] ?? [],
+                ], (int) ($txResult['status'] ?? 403));
             }
 
-            $booking->update([
-                'driver_id' => $driverProfile->id,
+            // F01-C: Preserve operational side effects strictly AFTER commit, and NEVER duplicate on idempotent replay
+            $freshBooking = $booking->fresh();
+            if (!($txResult['idempotent_replay'] ?? false)) {
+                $driverProfile->forceFill([
+                    'job_status' => 'hired',
+                ])->save();
+                try {
+                    broadcast(new BookingStatusUpdated($freshBooking, 'accepted'));
+                } catch (\Throwable $e) {
+                    \Log::warning('Direct contract broadcast skipped: ' . $e->getMessage());
+                }
+            }
+
+            return response()->json([
+                'success' => true,
+                'message' => 'Direct contract accepted successfully',
+                'data' => $freshBooking,
+                'idempotent_replay' => (bool) ($txResult['idempotent_replay'] ?? false),
+                'transaction_reference' => $txResult['transaction_reference'] ?? null,
+                'charged_kobo' => $txResult['charged_kobo'] ?? 0,
+                'wallet_balance_kobo' => $txResult['wallet_balance_kobo'] ?? null,
+                'wallet_total_kobo' => $txResult['wallet_total_kobo'] ?? null,
+            ], 200);
+        }
+
+        // Phase 02B / 04.1 / Ticket F02: Authoritative driver-locked Ride eligibility & schedule conflict enforcement
+        $eligibilityService = app(\App\Services\DriverEligibilityService::class);
+        $rideTxResult = \Illuminate\Support\Facades\DB::transaction(function () use ($booking, $user, $driverProfile, $eligibilityService, $isRide) {
+            \App\Models\Driver::where('id', $driverProfile->id)->lockForUpdate()->first();
+            $lockedBooking = Booking::where('id', $booking->id)->lockForUpdate()->first();
+            if (!$lockedBooking) {
+                return ['ok' => false, 'status' => 404, 'payload' => ['success' => false, 'message' => 'Booking not found']];
+            }
+
+            $eligibility = $eligibilityService->evaluate($user->fresh());
+            $bookingStartRaw = $lockedBooking->pickup_time ?? $lockedBooking->start_date;
+            $bookingStart = $bookingStartRaw instanceof \Carbon\CarbonInterface ? $bookingStartRaw : ($bookingStartRaw ? \Carbon\Carbon::parse($bookingStartRaw) : null);
+            $bookingEndRaw = $lockedBooking->end_date;
+            $bookingEnd = $bookingEndRaw instanceof \Carbon\CarbonInterface ? $bookingEndRaw : ($bookingEndRaw ? \Carbon\Carbon::parse($bookingEndRaw) : null);
+            if ($bookingStart && $bookingEnd && $bookingEnd->lte($bookingStart)) {
+                $bookingEnd = null;
+            }
+
+            if ($eligibilityService->hasActiveAssignment($driverProfile->id, $bookingStart, $bookingEnd)) {
+                return [
+                    'ok' => false,
+                    'status' => 409,
+                    'payload' => [
+                        'success' => false,
+                        'error_code' => 'SCHEDULE_CONFLICT',
+                        'message' => 'You already have an overlapping active or committed assignment during this time window.',
+                    ],
+                ];
+            }
+
+            if ($isRide && !($eligibility['capabilities']['can_accept_ride'] ?? false)) {
+                return [
+                    'ok' => false,
+                    'status' => 403,
+                    'payload' => [
+                        'success' => false,
+                        'error_code' => 'RIDE_ELIGIBILITY_REQUIRED',
+                        'message' => 'You are not currently eligible to accept ride requests.',
+                        'blocking_reasons' => $eligibility['blocking_reasons'] ?? [],
+                    ],
+                ];
+            }
+
+            // Open ride bid: first eligible driver claims it
+            if (!$lockedBooking->driver_id && in_array($lockedBooking->booking_mode, ['open_ride', null], true)) {
+                if (!$lockedBooking->isPending()) {
+                    return [
+                        'ok' => false,
+                        'status' => 400,
+                        'payload' => ['success' => false, 'message' => 'Booking is not in pending status'],
+                    ];
+                }
+
+                $lockedBooking->update([
+                    'driver_id' => $driverProfile->id,
+                    'status' => 'accepted',
+                    'accepted_at' => now(),
+                ]);
+
+                $driverProfile->update([
+                    'job_status' => 'hired',
+                    'is_available' => false,
+                ]);
+
+                return ['ok' => true, 'mode' => 'open_ride', 'booking' => $lockedBooking];
+            }
+
+            if (!$lockedBooking->driver_id || (int) $lockedBooking->driver_id !== (int) $driverProfile->id) {
+                return [
+                    'ok' => false,
+                    'status' => 403,
+                    'payload' => ['success' => false, 'message' => 'Unauthorized'],
+                ];
+            }
+
+            if (!$lockedBooking->isPending()) {
+                return [
+                    'ok' => false,
+                    'status' => 400,
+                    'payload' => ['success' => false, 'message' => 'Booking is not in pending status'],
+                ];
+            }
+
+            $lockedBooking->update([
                 'status' => 'accepted',
                 'accepted_at' => now(),
             ]);
@@ -762,11 +906,39 @@ class BookingController extends Controller
                 'is_available' => false,
             ]);
 
-            $booking->refresh()->load(['driver.user', 'hirer.user']);
+            return ['ok' => true, 'mode' => 'assigned_ride', 'booking' => $lockedBooking];
+        });
+
+        if (!$rideTxResult['ok']) {
+            return response()->json($rideTxResult['payload'], $rideTxResult['status']);
+        }
+
+        $booking->refresh()->load(['driver.user', 'driver.vehicle', 'hirer.user']);
+
+        if ($rideTxResult['mode'] === 'open_ride') {
+            try {
+                $hirerUser = $booking->hirer?->user;
+                if ($hirerUser) {
+                    $driverName = $user->name ?? 'A driver';
+                    $vehicle = $driverProfile->vehicle;
+                    $vehicleInfo = $vehicle ? " ({$vehicle->make} {$vehicle->model} • {$vehicle->plate_number})" : "";
+                    $hirerUser->notify(new \App\Notifications\SystemAlertNotification(
+                        'Driver Accepted Your Ride! 🚗',
+                        "{$driverName}{$vehicleInfo} has accepted your ride request and is heading to your pickup location.",
+                        'booking',
+                        '/bookings/' . $booking->id
+                    ));
+                }
+            } catch (\Throwable $e) {
+                \Log::warning("Failed to dispatch ride accepted notification: " . $e->getMessage());
+            }
+
             try {
                 broadcast(new BookingStatusUpdated($booking, 'accepted'));
             } catch (\Throwable $e) {
             }
+
+            \App\Services\StayportBridgeService::notifyStayport($booking, 'booking.accepted');
 
             return response()->json([
                 'success' => true,
@@ -775,6 +947,47 @@ class BookingController extends Controller
             ]);
         }
 
+        // Send notification to hirer
+        try {
+            $hirerUser = $booking->hirer?->user;
+            if ($hirerUser) {
+                $driverName = $user->name ?? 'Your driver';
+                $vehicle = $driverProfile->vehicle;
+                $vehicleInfo = $vehicle ? " ({$vehicle->make} {$vehicle->model} • {$vehicle->plate_number})" : "";
+                $hirerUser->notify(new \App\Notifications\SystemAlertNotification(
+                    'Driver Accepted Your Booking! 🚗',
+                    "{$driverName}{$vehicleInfo} has accepted your booking.",
+                    'booking',
+                    '/bookings/' . $booking->id
+                ));
+            }
+        } catch (\Throwable $e) {
+            \Log::warning("Failed to dispatch booking accepted notification: " . $e->getMessage());
+        }
+
+        try {
+            broadcast(new BookingStatusUpdated($booking, 'accepted'));
+        } catch (\Throwable $e) {
+        }
+
+        // Notify Stayport if this is a Stayport guest pickup
+        \App\Services\StayportBridgeService::notifyStayport($booking, 'booking.accepted');
+
+        return response()->json([
+            'success' => true,
+            'data' => $booking,
+            'message' => 'Booking accepted successfully',
+        ]);
+    }
+
+    /**
+     * Driver arrived at pickup location
+     */
+    public function driverArrived(string $id): JsonResponse
+    {
+        $booking = Booking::with(['driver.user', 'driver.vehicle', 'hirer.user'])->findOrFail($id);
+        $user = auth()->user();
+
         if (!$booking->driver || $booking->driver->user_id !== $user->id) {
             return response()->json([
                 'success' => false,
@@ -782,32 +995,37 @@ class BookingController extends Controller
             ], 403);
         }
 
-        if (!$booking->isPending()) {
-            return response()->json([
-                'success' => false,
-                'message' => 'Booking is not in pending status',
-            ], 400);
-        }
-
         $booking->update([
-            'status' => 'accepted',
-            'accepted_at' => now(),
-        ]);
-
-        $booking->driver->update([
-            'job_status' => 'hired',
-            'is_available' => false,
+            'status' => 'arrived',
         ]);
 
         try {
-            broadcast(new BookingStatusUpdated($booking, 'accepted'));
+            $hirerUser = $booking->hirer?->user;
+            if ($hirerUser) {
+                $driverName = $user->name ?? 'Your driver';
+                $hirerUser->notify(new \App\Notifications\SystemAlertNotification(
+                    'Driver Has Arrived! 📍',
+                    "{$driverName} has arrived at your pickup location. Please meet your driver.",
+                    'booking',
+                    '/bookings/' . $booking->id
+                ));
+            }
+        } catch (\Throwable $e) {
+            \Log::warning("Failed to dispatch arrived notification: " . $e->getMessage());
+        }
+
+        try {
+            broadcast(new BookingStatusUpdated($booking->fresh(['driver.user', 'driver.vehicle', 'hirer.user']), 'arrived'));
         } catch (\Throwable $e) {
         }
 
+        // Notify Stayport of driver arrival
+        \App\Services\StayportBridgeService::notifyStayport($booking, 'booking.arrived');
+
         return response()->json([
             'success' => true,
-            'data' => $booking,
-            'message' => 'Booking accepted successfully',
+            'data' => $booking->fresh(['driver.user', 'driver.vehicle', 'hirer.user']),
+            'message' => 'Driver marked as arrived at pickup point',
         ]);
     }
 
@@ -875,7 +1093,7 @@ class BookingController extends Controller
      */
     public function startBooking(string $id): JsonResponse
     {
-        $booking = Booking::with('driver')->findOrFail($id);
+        $booking = Booking::with(['driver.user', 'driver.vehicle', 'hirer.user'])->findOrFail($id);
 
         if ($booking->driver->user_id !== auth()->id()) {
             return response()->json([
@@ -884,7 +1102,7 @@ class BookingController extends Controller
             ], 403);
         }
 
-        if (!$booking->isAccepted()) {
+        if (!$booking->isAccepted() && $booking->status !== 'arrived') {
             return response()->json([
                 'success' => false,
                 'message' => 'Booking must be accepted before starting',
@@ -896,11 +1114,32 @@ class BookingController extends Controller
             'started_at' => now(),
         ]);
 
-        broadcast(new BookingStatusUpdated($booking, 'in_progress'));
+        try {
+            $hirerUser = $booking->hirer?->user;
+            if ($hirerUser) {
+                $driverName = auth()->user()->name ?? 'Your driver';
+                $dest = $booking->dropoff_location ?: 'your destination';
+                $hirerUser->notify(new \App\Notifications\SystemAlertNotification(
+                    'Trip Started! 🚗',
+                    "{$driverName} has started the trip to {$dest}.",
+                    'booking',
+                    '/bookings/' . $booking->id
+                ));
+            }
+        } catch (\Throwable $e) {
+            \Log::warning("Failed to dispatch trip started notification: " . $e->getMessage());
+        }
+
+        try {
+            broadcast(new BookingStatusUpdated($booking->fresh(['driver.user', 'driver.vehicle', 'hirer.user']), 'in_progress'));
+        } catch (\Throwable $e) {}
+
+        // Notify Stayport of trip start
+        \App\Services\StayportBridgeService::notifyStayport($booking, 'trip.started');
 
         return response()->json([
             'success' => true,
-            'data' => $booking,
+            'data' => $booking->fresh(['driver.user', 'driver.vehicle', 'hirer.user']),
             'message' => 'Booking started successfully',
         ]);
     }
@@ -910,7 +1149,7 @@ class BookingController extends Controller
      */
     public function completeBooking(string $id): JsonResponse
     {
-        $booking = Booking::with('driver')->findOrFail($id);
+        $booking = Booking::with(['driver.user', 'driver.vehicle', 'hirer.user'])->findOrFail($id);
 
         if ($booking->driver->user_id !== auth()->id()) {
             return response()->json([
@@ -940,6 +1179,28 @@ class BookingController extends Controller
 
         // Update driver stats
         $booking->driver->increment('total_jobs');
+
+        // Notify Hirer
+        try {
+            $hirerUser = $booking->hirer?->user;
+            if ($hirerUser) {
+                $hirerUser->notify(new \App\Notifications\SystemAlertNotification(
+                    'Trip Completed! 🏁',
+                    "You have arrived safely at your destination. Please rate your driver.",
+                    'booking',
+                    '/bookings/' . $booking->id
+                ));
+            }
+        } catch (\Throwable $e) {
+            \Log::warning("Failed to dispatch trip completed notification: " . $e->getMessage());
+        }
+
+        try {
+            broadcast(new BookingStatusUpdated($booking->fresh(['driver.user', 'driver.vehicle', 'hirer.user']), 'completed'));
+        } catch (\Throwable $e) {}
+
+        // Notify Stayport of trip completion
+        \App\Services\StayportBridgeService::notifyStayport($booking, 'trip.completed');
 
         // Award Loyalty Points
         $loyaltyService = new \App\Services\LoyaltyService();
@@ -1152,6 +1413,20 @@ class BookingController extends Controller
             ], 403);
         }
 
+        $driver = $user->driver;
+        // Drivers without a car or configured as driver_only are private hire/chauffeurs and must NOT see on-demand rides
+        if ($driver->has_vehicle === false || $driver->service_mode === 'driver_only') {
+            return response()->json([
+                'success' => true,
+                'data' => [
+                    'current_page' => 1,
+                    'data' => [],
+                    'total' => 0,
+                ],
+                'message' => 'Drivers without vehicles are private hire/chauffeur only and cannot view on-demand ride requests.',
+            ]);
+        }
+
         $query = Booking::with(['hirer.user'])
             ->whereNull('driver_id')
             ->where('status', 'pending')
@@ -1292,7 +1567,7 @@ class BookingController extends Controller
     public function getActiveRide(Request $request): JsonResponse
     {
         $user = $request->user();
-        $query = Booking::with(['driver.user', 'hirer.user']);
+        $query = Booking::with(['driver.user', 'driver.vehicle', 'hirer.user']);
 
         if ($user->driver) {
             $query->where('driver_id', $user->driver->id);
@@ -1312,19 +1587,7 @@ class BookingController extends Controller
 
         return response()->json([
             'success' => true,
-            'data' => [
-                'id' => $activeBooking->id,
-                'driver_id' => $activeBooking->driver_id,
-                'driver_name' => $activeBooking->driver?->user?->name ?? 'Assigned Driver',
-                'driver_rating' => $activeBooking->driver?->rating ?? '5.0',
-                'pickup_location' => $activeBooking->pickup_location,
-                'dropoff_location' => $activeBooking->dropoff_location,
-                'status' => $activeBooking->status,
-                'eta' => '5 mins',
-                'agreed_rate' => $activeBooking->agreed_rate,
-                'pickup_time' => $activeBooking->pickup_time,
-                'is_scheduled' => (bool) ($activeBooking->metadata['is_scheduled'] ?? false),
-            ]
+            'data' => $activeBooking,
         ]);
     }
 
@@ -1379,6 +1642,17 @@ class BookingController extends Controller
             return response()->json(['success' => false, 'message' => 'Only drivers can submit bids'], 403);
         }
 
+        // Ticket F02 Section 21: Enforce authoritative Ride entitlement & qualification on Ride bid alias
+        $eligibility = app(\App\Services\DriverEligibilityService::class)->evaluate($user);
+        if (!($eligibility['capabilities']['can_accept_ride'] ?? false)) {
+            return response()->json([
+                'success' => false,
+                'error_code' => 'RIDE_ELIGIBILITY_REQUIRED',
+                'message' => 'An active Ride subscription and complete Ride verification are required to bid on rides.',
+                'blocking_reasons' => $eligibility['blocking_reasons'] ?? [],
+            ], 403);
+        }
+
         $booking = Booking::findOrFail($id);
         $metadata = $booking->metadata ?? [];
         $bids = $metadata['bids'] ?? [];
@@ -1428,28 +1702,33 @@ class BookingController extends Controller
         $bids = $metadata['bids'] ?? [];
 
         $targetBidId = $bidId ?? $request->input('bid_id');
-        $selectedBid = collect($bids)->firstWhere('id', $targetBidId);
+        $selectedBid = collect($bids)->firstWhere('id', $targetBidId) ?: (reset($bids) ?: null);
 
-        if ($selectedBid) {
-            $booking->update([
-                'driver_id' => $selectedBid['driver_id'],
-                'agreed_rate' => $selectedBid['price'],
-                'status' => 'accepted',
-                'accepted_at' => now(),
-            ]);
-        } else {
-            $firstBid = reset($bids);
-            if ($firstBid) {
-                $booking->update([
-                    'driver_id' => $firstBid['driver_id'],
-                    'agreed_rate' => $firstBid['price'],
-                    'status' => 'accepted',
-                    'accepted_at' => now(),
-                ]);
-            } else {
-                return response()->json(['success' => false, 'message' => 'No bids found for this booking'], 400);
-            }
+        if (!$selectedBid) {
+            return response()->json(['success' => false, 'message' => 'No bids found for this booking'], 400);
         }
+
+        // Ticket F02 Section 21: Revalidate driver's Ride entitlement at bid-acceptance time
+        $bidDriver = \App\Models\Driver::with('user')->find($selectedBid['driver_id'] ?? null);
+        if (!$bidDriver || !$bidDriver->user) {
+            return response()->json(['success' => false, 'message' => 'Selected driver is unavailable.'], 404);
+        }
+        $bidEligibility = app(\App\Services\DriverEligibilityService::class)->evaluate($bidDriver->user);
+        if (!($bidEligibility['capabilities']['can_accept_ride'] ?? false)) {
+            return response()->json([
+                'success' => false,
+                'error_code' => 'RIDE_ELIGIBILITY_REQUIRED',
+                'message' => 'Selected driver no longer holds an active Ride entitlement or available schedule.',
+                'blocking_reasons' => $bidEligibility['blocking_reasons'] ?? [],
+            ], 403);
+        }
+
+        $booking->update([
+            'driver_id' => $selectedBid['driver_id'],
+            'agreed_rate' => $selectedBid['price'],
+            'status' => 'accepted',
+            'accepted_at' => now(),
+        ]);
 
         return response()->json([
             'success' => true,

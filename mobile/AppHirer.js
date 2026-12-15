@@ -7,7 +7,6 @@ import * as SecureStore from 'expo-secure-store';
 import HirerNavigator from './src/navigation/HirerNavigator';
 import HirerLoginScreen from './src/screens/hirer/HirerLoginScreen';
 import HirerRegisterScreen from './src/screens/hirer/HirerRegisterScreen';
-import OnboardingScreen from './src/screens/shared/OnboardingScreen';
 import AppSettingsScreen from './src/screens/shared/AppSettingsScreen';
 import notificationService, { registerForPushNotificationsAsync } from './src/services/notifications';
 import AppControlReceiver from './src/components/AppControlReceiver';
@@ -96,24 +95,31 @@ export default function AppHirer() {
       <ThemeProvider>
         <NavigationContainer theme={colorScheme === 'dark' ? customDarkTheme : customLightTheme}>
           <AppControlReceiver>
-            <Stack.Navigator screenOptions={{ headerShown: false }}>
-              <Stack.Screen
-                name="Main"
-                component={HirerNavigator}
-                initialParams={{ onLogout: handleLogout }}
-              />
-              <Stack.Screen
-                name="Login"
-                component={HirerLoginScreen}
-                initialParams={{ onLogin: handleLogin }}
-              />
-              <Stack.Screen
-                name="Register"
-                component={HirerRegisterScreen}
-                initialParams={{ onLogin: handleLogin }}
-              />
-              <Stack.Screen name="Onboarding" component={OnboardingScreen} />
-              <Stack.Screen name="AppSettings" component={AppSettingsScreen} />
+            <Stack.Navigator screenOptions={{ headerShown: false }} initialRouteName={isAuthenticated ? "Main" : "Login"}>
+              {!isAuthenticated ? (
+                <>
+                  <Stack.Screen
+                    name="Login"
+                    component={HirerLoginScreen}
+                    initialParams={{ onLogin: handleLogin }}
+                  />
+                  <Stack.Screen
+                    name="Register"
+                    component={HirerRegisterScreen}
+                    initialParams={{ onLogin: handleLogin }}
+                  />
+                  <Stack.Screen name="AppSettings" component={AppSettingsScreen} />
+                </>
+              ) : (
+                <>
+                  <Stack.Screen
+                    name="Main"
+                    component={HirerNavigator}
+                    initialParams={{ onLogout: handleLogout }}
+                  />
+                  <Stack.Screen name="AppSettings" component={AppSettingsScreen} />
+                </>
+              )}
             </Stack.Navigator>
           </AppControlReceiver>
         </NavigationContainer>

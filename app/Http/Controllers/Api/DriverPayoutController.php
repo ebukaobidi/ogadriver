@@ -10,6 +10,8 @@ use App\Models\DriverPayout;
 use App\Services\PaystackTransferService;
 use Illuminate\Support\Str;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
+use Illuminate\Database\Schema\Blueprint;
 
 class DriverPayoutController extends Controller
 {
@@ -21,6 +23,37 @@ class DriverPayoutController extends Controller
     }
 
     /**
+     * Ensure bank columns exist on users table
+     */
+    protected function ensureUserBankColumns(): void
+    {
+        try {
+            if (!Schema::hasColumn('users', 'bank_name')) {
+                Schema::table('users', function (Blueprint $table) {
+                    if (!Schema::hasColumn('users', 'bank_name')) {
+                        $table->string('bank_name', 120)->nullable();
+                    }
+                    if (!Schema::hasColumn('users', 'bank_code')) {
+                        $table->string('bank_code', 30)->nullable();
+                    }
+                    if (!Schema::hasColumn('users', 'account_number')) {
+                        $table->string('account_number', 30)->nullable();
+                    }
+                    if (!Schema::hasColumn('users', 'account_name')) {
+                        $table->string('account_name', 150)->nullable();
+                    }
+                });
+            } elseif (!Schema::hasColumn('users', 'account_name')) {
+                Schema::table('users', function (Blueprint $table) {
+                    $table->string('account_name', 150)->nullable();
+                });
+            }
+        } catch (\Throwable $e) {
+            \Log::warning('ensureUserBankColumns notice: ' . $e->getMessage());
+        }
+    }
+
+    /**
      * Get list of supported banks for instant cashout based on active country
      */
     public function getBanks(Request $request)
@@ -28,7 +61,6 @@ class DriverPayoutController extends Controller
         $country = strtolower($request->get('country', 'nigeria'));
         $banks = $this->paystackService->getBanks($country);
 
-        // Fallback bank lists per active country
         if (empty($banks)) {
             $countryBanks = [
                 'nigeria' => [
@@ -44,6 +76,13 @@ class DriverPayoutController extends Controller
                     ['code' => '50211', 'name' => 'Kuda Microfinance Bank', 'currency' => 'NGN'],
                     ['code' => '221', 'name' => 'Stanbic IBTC Bank', 'currency' => 'NGN'],
                     ['code' => '070', 'name' => 'Fidelity Bank', 'currency' => 'NGN'],
+                    ['code' => '032', 'name' => 'Union Bank of Nigeria', 'currency' => 'NGN'],
+                    ['code' => '232', 'name' => 'Sterling Bank', 'currency' => 'NGN'],
+                    ['code' => '214', 'name' => 'First City Monument Bank (FCMB)', 'currency' => 'NGN'],
+                    ['code' => '076', 'name' => 'Polaris Bank', 'currency' => 'NGN'],
+                    ['code' => '050', 'name' => 'Ecobank Nigeria', 'currency' => 'NGN'],
+                    ['code' => '082', 'name' => 'Keystone Bank', 'currency' => 'NGN'],
+                    ['code' => '101', 'name' => 'Providus Bank', 'currency' => 'NGN'],
                 ],
                 'ghana' => [
                     ['code' => 'MTN', 'name' => 'MTN Mobile Money', 'currency' => 'GHS'],
@@ -83,7 +122,7 @@ class DriverPayoutController extends Controller
     }
 
     /**
-     * Resolve account number to verify account name
+     * Resolve account number via Paystack NUBAN API and optionally auto-save
      */
     public function resolveAccount(Request $request)
     {
@@ -94,13 +133,37 @@ class DriverPayoutController extends Controller
 
         $country = strtolower($request->get('country', 'nigeria'));
         $resolved = null;
-        
+
         if ($country === 'nigeria') {
             $resolved = $this->paystackService->resolveAccount($request->account_number, $request->bank_code);
         }
 
-        // If Paystack resolves, use resolved name; otherwise fallback to authenticated user name for international/mobile money
-        $accountName = $resolved['account_name'] ?? (auth()->user() ? auth()->user()->name : 'Verified Account Holder');
+        if (!$resolved || empty($resolved['account_name'])) {
+            // If Paystack returns null for invalid NUBAN in Nigeria, check if user is authenticated
+            $user = auth()->user();
+            if ($country === 'nigeria' && !empty(env('PAYSTACK_SECRET_KEY'))) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Could not verify this account number with the selected bank. Please check the 10-digit account number and bank.',
+                ], 422);
+            }
+            $accountName = $user ? strtoupper($user->name) : null;
+        } else {
+            $accountName = $resolved['account_name'];
+        }
+
+        // Auto-save to user profile if bank_name or save_account is provided and user is authenticated
+        $user = auth()->user();
+        if ($user && $accountName && ($request->filled('bank_name') || $request->boolean('save_account', false))) {
+            $this->ensureUserBankColumns();
+            DB::table('users')->where('id', $user->id)->update([
+                'bank_name' => $request->input('bank_name', $user->bank_name),
+                'bank_code' => $request->bank_code,
+                'account_number' => $request->account_number,
+                'account_name' => $accountName,
+                'updated_at' => now(),
+            ]);
+        }
 
         return response()->json([
             'success' => true,
@@ -108,6 +171,45 @@ class DriverPayoutController extends Controller
                 'account_number' => $request->account_number,
                 'bank_code' => $request->bank_code,
                 'account_name' => $accountName,
+            ],
+        ]);
+    }
+
+    /**
+     * Save/Link verified bank account to driver's profile in database
+     */
+    public function saveBankAccount(Request $request)
+    {
+        $request->validate([
+            'bank_code' => 'required|string',
+            'bank_name' => 'required|string',
+            'account_number' => 'required|string|min:8|max:20',
+            'account_name' => 'required|string',
+        ]);
+
+        $user = auth()->user();
+        if (!$user) {
+            return response()->json(['success' => false, 'message' => 'Unauthenticated'], 401);
+        }
+
+        $this->ensureUserBankColumns();
+
+        DB::table('users')->where('id', $user->id)->update([
+            'bank_name' => $request->bank_name,
+            'bank_code' => $request->bank_code,
+            'account_number' => $request->account_number,
+            'account_name' => $request->account_name,
+            'updated_at' => now(),
+        ]);
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Bank account linked and saved successfully.',
+            'data' => [
+                'bank_name' => $request->bank_name,
+                'bank_code' => $request->bank_code,
+                'account_number' => $request->account_number,
+                'account_name' => $request->account_name,
             ],
         ]);
     }
@@ -132,114 +234,31 @@ class DriverPayoutController extends Controller
             return response()->json(['success' => false, 'message' => 'Driver record not found'], 404);
         }
 
-        // Use DB Transaction with row locking to prevent race conditions & double spending
-        try {
-            return DB::transaction(function () use ($user, $driver, $request) {
-                $wallet = Wallet::where('user_id', $user->id)->lockForUpdate()->first();
-                if (!$wallet) {
-                    $wallet = Wallet::create(['user_id' => $user->id, 'balance' => 0.00, 'available_balance' => 0.00]);
-                    $wallet = Wallet::where('user_id', $user->id)->lockForUpdate()->first();
-                }
+        $this->ensureUserBankColumns();
 
-                if ($wallet->available_balance < $request->amount) {
-                    return response()->json([
-                        'success' => false,
-                        'message' => 'Insufficient wallet balance for instant cashout. Available balance: ₦' . number_format($wallet->available_balance, 2),
-                    ], 422);
-                }
-
-                // Generate Recipient Code
-                $recipientCode = $this->paystackService->createRecipient(
-                    $request->account_name,
-                    $request->account_number,
-                    $request->bank_code
-                );
-
-                if (!$recipientCode) {
-                    return response()->json([
-                        'success' => false,
-                        'message' => 'Failed to create payout recipient. Please check your bank details.'
-                    ], 422);
-                }
-
-                $reference = 'OGD-CSH-' . strtoupper(Str::random(10));
-
-                // Deduct from wallet immediately within locked transaction
-                $wallet->decrement('balance', $request->amount);
-                $wallet->decrement('available_balance', $request->amount);
-
-                // Initiate live transfer
-                $transfer = $this->paystackService->initiateTransfer(
-                    $request->amount,
-                    $recipientCode,
-                    $reference,
-                    'OgaDriver Instant Cashout'
-                );
-
-            if ($transfer['success']) {
-                $payout = DriverPayout::create([
-                    'driver_id' => $driver->id,
-                    'user_id' => $user->id,
-                    'amount' => $request->amount,
-                    'bank_code' => $request->bank_code,
-                    'bank_name' => $request->bank_name,
-                    'account_number' => $request->account_number,
-                    'account_name' => $request->account_name,
-                    'transfer_reference' => $reference,
-                    'status' => 'processing', // Will become 'successful' via webhook
-                    'gateway' => 'paystack',
-                    'metadata' => [
-                        'transfer_code' => $transfer['transfer_code']
-                    ]
-                ]);
-
-                // Persist to user record for 1-tap future withdrawals
-                if ($request->boolean('save_account', true)) {
-                    $user->update([
-                        'bank_name' => $request->bank_name,
-                        'bank_code' => $request->bank_code,
-                        'account_number' => $request->account_number,
-                    ]);
-                }
-
-                return response()->json([
-                    'success' => true,
-                    'message' => 'Instant cashout initiated successfully! Funds should arrive in your bank account shortly.',
-                    'data' => $payout
-                ]);
-            } else {
-                // If initiation fails, rollback wallet deduction
-                $wallet->increment('balance', $request->amount);
-                $wallet->increment('available_balance', $request->amount);
-
-                // Record the failed attempt for audit
-                DriverPayout::create([
-                    'driver_id' => $driver->id,
-                    'user_id' => $user->id,
-                    'amount' => $request->amount,
-                    'bank_code' => $request->bank_code,
-                    'bank_name' => $request->bank_name,
-                    'account_number' => $request->account_number,
-                    'account_name' => $request->account_name,
-                    'transfer_reference' => $reference,
-                    'status' => 'failed',
-                    'gateway' => 'paystack',
-                    'failure_reason' => $transfer['message']
-                ]);
-
-                return response()->json([
-                    'success' => false,
-                    'message' => 'Payout gateway declined the transfer: ' . $transfer['message']
-                ], 422);
-            }
-        });
-        } catch (\Exception $e) {
-            \Log::error('Payout Error: ' . $e->getMessage());
-            return response()->json([
-                'success' => false,
-                'message' => $e->getMessage() ?: 'Instant cashout transaction failed. Please try again.'
-            ], 500);
+        // Always persist linked bank account when requested
+        if ($request->boolean('save_account', true)) {
+            DB::table('users')->where('id', $user->id)->update([
+                'bank_name' => $request->bank_name,
+                'bank_code' => $request->bank_code,
+                'account_number' => $request->account_number,
+                'account_name' => $request->account_name,
+                'updated_at' => now(),
+            ]);
         }
+
+        $clean = trim(str_replace([',', '₦', 'NGN'], '', (string) $request->amount));
+        if (!preg_match('/^\d+(?:\.\d{1,2})?$/', $clean)) {
+            return response()->json(['success' => false, 'error_code' => 'INVALID_AMOUNT'], 422);
+        }
+        $idempotencyKey = $request->header('Idempotency-Key') ?: $request->input('idempotency_key');
+        if (!$idempotencyKey) {
+            return response()->json(['success' => false, 'error_code' => 'IDEMPOTENCY_KEY_REQUIRED'], 422);
+        }
+        $amountKobo = \App\Support\Money::toKobo($clean);
+        $result = app(\App\Services\CommercialTransactionService::class)
+            ->executePayoutReservation($user, $amountKobo, (string) $idempotencyKey);
+        return response()->json($result, (int) ($result['status'] ?? 422));
     }
 
     public function getHistory()

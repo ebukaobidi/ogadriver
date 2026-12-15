@@ -73,7 +73,7 @@ export default function ReportInfractionScreen({ route, navigation }) {
           {loading ? (
             <ActivityIndicator color="#fff" />
           ) : (
-            <Text className="text-white font-normal uppercase tracking-widest">Submit Report</Text>
+            <Text style={{ letterSpacing: 1.4 }} className="text-white font-normal uppercase">Submit Report</Text>
           )}
         </TouchableOpacity>
       </ScrollView>

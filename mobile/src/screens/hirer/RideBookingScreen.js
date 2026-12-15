@@ -13,12 +13,15 @@ import {
   Dimensions,
   PanResponder,
   ActivityIndicator,
-  BackHandler
+  BackHandler,
+  Image,
+  Linking
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { bookingService } from '../../api/api';
 import { useTheme } from '../../context/ThemeContext';
+import { useCountry } from '../../context/CountryContext';
 import loyaltyService from '../../services/loyaltyService';
 import { isGoogleMapsConfigured } from '../../utils/maps';
 import * as Location from 'expo-location';
@@ -56,6 +59,8 @@ const WHITE_GOOGLE_MAP_STYLE = [
 
 export default function RideBookingScreen({ navigation }) {
   const { isDark, themeColors } = useTheme();
+  const { country } = useCountry();
+  const currencyCode = country?.currency || 'NGN';
   const insets = useSafeAreaInsets();
 
   const [pickup, setPickup] = useState('');
@@ -66,12 +71,60 @@ export default function RideBookingScreen({ navigation }) {
   const [stops, setStops] = useState([]); // [{ id: string, address: string }]
   const [showTripSummaryModal, setShowTripSummaryModal] = useState(false);
 
+  // Active Dispatched Ride & Driver Tracking
+  const [activeBooking, setActiveBooking] = useState(null);
+  const [isSearchingDriver, setIsSearchingDriver] = useState(false);
+  const [assignedDriver, setAssignedDriver] = useState(null);
+
   // Saved Places and Map Location Picker
   const [savedPlaces, setSavedPlaces] = useState(null);
   const [pickerVisible, setPickerVisible] = useState(false);
 
-
   const [pickerType, setPickerType] = useState('dropoff');
+
+  // Poll active booking for driver acceptance & vehicle details
+  useEffect(() => {
+    if (!activeBooking?.id) return;
+    if (activeBooking.status === 'completed' || activeBooking.status === 'cancelled') return;
+
+    const interval = setInterval(async () => {
+      try {
+        const res = await bookingService.getBooking(activeBooking.id);
+        const b = res?.data || res;
+        if (b && b.id) {
+          setActiveBooking(b);
+          if (b.driver) {
+            setAssignedDriver(b.driver);
+            setIsSearchingDriver(false);
+          }
+          if (b.status === 'completed') {
+            setIsSearchingDriver(false);
+            Alert.alert('Trip Completed! 🎉', 'You have arrived safely at your destination. Thank you for riding with OgaDriver!', [
+              {
+                text: 'Rate Driver',
+                onPress: () => {
+                  navigation.navigate('HirerBookings');
+                  setActiveBooking(null);
+                  setAssignedDriver(null);
+                }
+              },
+              {
+                text: 'Done',
+                onPress: () => {
+                  setActiveBooking(null);
+                  setAssignedDriver(null);
+                }
+              }
+            ]);
+          }
+        }
+      } catch (e) {
+        // Continue polling silently
+      }
+    }, 3500);
+
+    return () => clearInterval(interval);
+  }, [activeBooking?.id, activeBooking?.status, navigation]);
 
   useEffect(() => {
     (async () => {
@@ -525,12 +578,13 @@ export default function RideBookingScreen({ navigation }) {
   const dispatchRideConfirmed = async () => {
     setShowTripSummaryModal(false);
     try {
-      const finalFare = usePointsDiscount ? Math.max(1000, offerPrice - pointsDiscountValue) : offerPrice;
+      const finalFare = offerPrice; // 0% Commission: Driver receives 100% of agreed fare
       const stopAddresses = stops.map((s) => s.address).filter(Boolean);
       const combinedNotes = stopAddresses.length > 0 ? `Intermediate stops: ${stopAddresses.join(' -> ')}` : null;
 
-      await bookingService.createBooking({
+      const res = await bookingService.createBooking({
         booking_mode: 'open_ride',
+        currency: currencyCode,
         pickup_location: pickup || 'Pickup Point',
         dropoff_location: dropoff || 'Destination',
         pickup_latitude: pickupCoord.latitude,
@@ -546,17 +600,20 @@ export default function RideBookingScreen({ navigation }) {
         scheduled_at: scheduleType === 'Now' ? null : date.toISOString(),
       });
 
-      if (usePointsDiscount) {
-        await loyaltyService.redeemPoints(pointsDiscountValue, `Redeemed for ₦1,000 off Ride Booking`);
-        setUserPoints((prev) => Math.max(0, prev - pointsDiscountValue));
-        setUsePointsDiscount(false);
+      const newBooking = res?.data || res;
+      if (newBooking && newBooking.id) {
+        setActiveBooking(newBooking);
+        setIsSearchingDriver(true);
+        setAssignedDriver(null);
       }
+
+      // 0% Commission: Driver receives 100% of fare, platform is subscription-funded
       await loyaltyService.earnPoints(pointsToEarn, `Ride cashback (+${pointsToEarn} pts)`);
       setUserPoints((prev) => prev + pointsToEarn);
 
       Alert.alert(
-        'Ride Dispatched!',
-        `Broadcast sent to nearby drivers.${usePointsDiscount ? ' ₦1,000 points discount was applied!' : ''}\nYou earned +${pointsToEarn} OgaPoints on this booking!`
+        'Ride Dispatched! 📡',
+        `Broadcast sent to nearby verified drivers.${usePointsDiscount ? ' ₦1,000 points discount was applied!' : ''}\nWe are finding the closest driver for your trip.`
       );
     } catch (err) {
       console.log('Ride booking dispatch error:', err);
@@ -719,6 +776,7 @@ export default function RideBookingScreen({ navigation }) {
         {Platform.OS !== 'web' && MapView && isGoogleMapsConfigured() ? (
           <MapView
             ref={mapRef}
+            provider={PROVIDER_GOOGLE}
             style={{ width: '100%', height: '100%' }}
             initialRegion={userLocation ? {
               latitude: userLocation.latitude,
@@ -1077,7 +1135,7 @@ export default function RideBookingScreen({ navigation }) {
             {/* CHOOSE A VEHICLE: VIP FLEET EXECUTIVE + 3 CENTERED ICONS */}
             <View className="mb-6">
               <View className="flex-row items-center justify-between mb-2.5 px-1">
-                <Text style={{ color: isDark ? '#ffffff' : '#0f172a' }} className="font-normal text-sm tracking-tight">
+                <Text style={{ color: isDark ? '#ffffff' : '#0f172a' , letterSpacing: -0.35 }} className="font-normal text-sm">
                   Choose a Vehicle
                 </Text>
                 <Text style={{ color: isDark ? '#94a3b8' : '#64748b' }} className="text-xs">
@@ -1127,9 +1185,8 @@ export default function RideBookingScreen({ navigation }) {
                       {/* Centered Label & Pricing */}
                       <Text
                         style={{
-                          color: isSelected ? '#10b981' : isDark ? '#ffffff' : '#0f172a',
-                        }}
-                        className="font-normal text-center text-xs tracking-tight"
+                          color: isSelected ? '#10b981' : isDark ? '#ffffff' : '#0f172a', letterSpacing: -0.3 }}
+                        className="font-normal text-center text-xs"
                         numberOfLines={1}
                       >
                         {v.name}
@@ -1184,8 +1241,8 @@ export default function RideBookingScreen({ navigation }) {
                   <Ionicons name="remove" size={24} color="#ffffff" />
                 </TouchableOpacity>
 
-                <Text className="text-white font-semibold text-3xl tracking-tight">
-                  ₦{(usePointsDiscount ? Math.max(1000, offerPrice - pointsDiscountValue) : offerPrice).toLocaleString()}
+                <Text style={{ letterSpacing: -0.75 }} className="text-white font-semibold text-3xl">
+                  ₦{(offerPrice).toLocaleString()}
                 </Text>
 
                 <TouchableOpacity
@@ -1205,41 +1262,24 @@ export default function RideBookingScreen({ navigation }) {
                 </View>
               ) : null}
 
-              {/* OgaPoints Rewards & Redemption Toggle */}
+              {/* OGAPOINTS LOYALTY PERK BANNER (0% COMMISSION SAFE) */}
               <View className="mt-3 pt-3 border-t border-emerald-500/20 flex-row items-center justify-between">
-                <View className="flex-1 mr-2">
-                  <View className="flex-row items-center">
-                    <Ionicons name="sparkles" size={14} color="#10b981" style={{ marginRight: 4 }} />
-                    <Text className="text-emerald-300 font-medium text-xs">
-                      Redeem 1,000 pts
+                <View className="flex-row items-center flex-1 mr-2">
+                  <View className="w-8 h-8 rounded-full bg-emerald-500/10 items-center justify-center mr-2.5 border border-emerald-500/20">
+                    <Ionicons name="sparkles" size={16} color="#10b981" />
+                  </View>
+                  <View className="flex-1">
+                    <Text className="text-emerald-400 font-bold text-xs">
+                      Earn +{pointsToEarn} OgaPoints on this trip
+                    </Text>
+                    <Text className="text-slate-400 text-[10px] mt-0.5">
+                      Balance: {userPoints.toLocaleString()} pts • 100% of fare goes directly to driver
                     </Text>
                   </View>
-                  <Text className="text-white/80 text-[10px] mt-0.5 font-normal">
-                    {userPoints.toLocaleString()} pts available
-                  </Text>
                 </View>
-
-                <TouchableOpacity
-                  onPress={() => {
-                    if (!usePointsDiscount && userPoints < pointsDiscountValue) {
-                      Alert.alert(
-                        'Points Balance',
-                        `You have ${userPoints.toLocaleString()} points. You need at least 1,000 points to redeem a ₦1,000 discount.`
-                      );
-                      return;
-                    }
-                    setUsePointsDiscount(!usePointsDiscount);
-                  }}
-                  style={{
-                    backgroundColor: usePointsDiscount ? '#10b981' : 'rgba(255,255,255,0.15)',
-                    borderColor: usePointsDiscount ? '#34d399' : 'rgba(255,255,255,0.25)',
-                  }}
-                  className="px-3 py-1.5 rounded-xl border items-center justify-center"
-                >
-                  <Text className="text-white font-normal text-xs">
-                    {usePointsDiscount ? 'Applied ✓' : 'Use Points'}
-                  </Text>
-                </TouchableOpacity>
+                <View className="bg-emerald-500/10 border border-emerald-500/30 px-2.5 py-1 rounded-full">
+                  <Text className="text-emerald-400 font-bold text-[10px]">0% Commission</Text>
+                </View>
               </View>
             </View>
 
@@ -1426,7 +1466,7 @@ export default function RideBookingScreen({ navigation }) {
             {/* PAYMENT METHOD SELECTION */}
             <View className="mb-6">
               <View className="flex-row items-center justify-between mb-2.5 px-1">
-                <Text style={{ color: isDark ? '#ffffff' : '#0f172a' }} className="font-normal text-sm tracking-tight">
+                <Text style={{ color: isDark ? '#ffffff' : '#0f172a' , letterSpacing: -0.35 }} className="font-normal text-sm">
                   Payment Method
                 </Text>
                 <TouchableOpacity
@@ -1486,7 +1526,7 @@ export default function RideBookingScreen({ navigation }) {
               className="w-full py-4 rounded-2xl bg-emerald-500 active:bg-emerald-600 items-center justify-center shadow-xl shadow-emerald-500/25 flex-row mb-6"
             >
               <Ionicons name="search" size={20} color="#ffffff" style={{ marginRight: 8 }} />
-              <Text className="text-white font-normal text-base uppercase tracking-wider">
+              <Text style={{ letterSpacing: 0.8 }} className="text-white font-normal text-base uppercase">
                 Find a Driver Sharp Sharp
               </Text>
             </TouchableOpacity>
@@ -1514,7 +1554,7 @@ export default function RideBookingScreen({ navigation }) {
             <View className="flex-row items-center justify-between mb-4">
               <View className="flex-row items-center">
                 <Ionicons name="document-text-outline" size={22} color="#10b981" style={{ marginRight: 8 }} />
-                <Text style={{ color: isDark ? '#ffffff' : '#0f172a' }} className="text-lg font-normal tracking-tight">
+                <Text style={{ color: isDark ? '#ffffff' : '#0f172a' , letterSpacing: -0.45 }} className="text-lg font-normal">
                   Trip Summary & Route Details
                 </Text>
               </View>
@@ -1695,7 +1735,7 @@ export default function RideBookingScreen({ navigation }) {
                   Total Offered Fare
                 </Text>
                 <Text className="text-emerald-500 text-lg font-normal">
-                  ₦{(usePointsDiscount ? Math.max(1000, offerPrice - pointsDiscountValue) : offerPrice).toLocaleString()}
+                  ₦{(offerPrice).toLocaleString()}
                 </Text>
               </View>
               <View className="items-end">
@@ -1714,7 +1754,7 @@ export default function RideBookingScreen({ navigation }) {
               className="w-full py-4 rounded-2xl bg-emerald-500 active:bg-emerald-600 items-center justify-center shadow-xl shadow-emerald-500/25 flex-row"
             >
               <Ionicons name="checkmark-circle" size={20} color="#ffffff" style={{ marginRight: 8 }} />
-              <Text className="text-white font-normal text-sm uppercase tracking-wider">
+              <Text style={{ letterSpacing: 0.7 }} className="text-white font-normal text-sm uppercase">
                 Confirm & Find Driver Sharp Sharp
               </Text>
             </TouchableOpacity>
@@ -1740,7 +1780,7 @@ export default function RideBookingScreen({ navigation }) {
             className="rounded-3xl p-6 border shadow-2xl"
           >
             <View className="flex-row items-center justify-between mb-4">
-              <Text style={{ color: isDark ? '#ffffff' : '#0f172a' }} className="text-lg font-black tracking-tight">
+              <Text style={{ color: isDark ? '#ffffff' : '#0f172a' , letterSpacing: -0.45 }} className="text-lg font-black">
                 Flexible Pickup Time
               </Text>
               <TouchableOpacity onPress={() => setShowDatePickerModal(false)}>
@@ -1857,6 +1897,325 @@ export default function RideBookingScreen({ navigation }) {
           onChange={onNativeDateChange}
         />
       )}
+      {/* SEARCHING FOR DRIVER RADAR HUD */}
+      {isSearchingDriver && !assignedDriver && activeBooking && (
+        <View
+          style={{
+            position: 'absolute',
+            left: 14,
+            right: 14,
+            bottom: Math.max(insets.bottom + 14, 20),
+            backgroundColor: isDark ? 'rgba(15, 23, 42, 0.98)' : 'rgba(255, 255, 255, 0.98)',
+            borderColor: '#10b981',
+            borderWidth: 1.5,
+            borderRadius: 22,
+            padding: 16,
+            zIndex: 999,
+            elevation: 20,
+            shadowColor: '#000',
+            shadowOffset: { width: 0, height: 6 },
+            shadowOpacity: 0.35,
+            shadowRadius: 10,
+          }}
+        >
+          <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 12 }}>
+            <ActivityIndicator size="small" color="#10b981" style={{ marginRight: 10 }} />
+            <View style={{ flex: 1 }}>
+              <Text style={{ color: '#10b981', fontSize: 13, fontWeight: '800', letterSpacing: 0.5 }}>
+                BROADCASTING RIDE REQUEST 📡
+              </Text>
+              <Text style={{ color: isDark ? '#94a3b8' : '#64748b', fontSize: 11, fontWeight: '600', marginTop: 2 }}>
+                Connecting with verified nearby drivers in real-time...
+              </Text>
+            </View>
+          </View>
+
+          <View style={{ backgroundColor: isDark ? '#1e293b' : '#f8fafc', borderRadius: 14, padding: 12, marginBottom: 12 }}>
+            <Text style={{ color: isDark ? '#ffffff' : '#0f172a', fontSize: 13, fontWeight: '700' }} numberOfLines={1}>
+              {activeBooking.pickup_location} → {activeBooking.dropoff_location}
+            </Text>
+            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginTop: 6 }}>
+              <Text style={{ color: isDark ? '#94a3b8' : '#64748b', fontSize: 11 }}>
+                Direct Fare (0% Commission)
+              </Text>
+              <Text style={{ color: '#10b981', fontSize: 14, fontWeight: '800' }}>
+                ₦{Number(activeBooking.agreed_rate || offerPrice).toLocaleString()}
+              </Text>
+            </View>
+          </View>
+
+          <TouchableOpacity
+            onPress={async () => {
+              try {
+                await bookingService.cancelBooking(activeBooking.id, 'Hirer cancelled request');
+              } catch (e) {}
+              setIsSearchingDriver(false);
+              setActiveBooking(null);
+            }}
+            style={{
+              paddingVertical: 10,
+              borderRadius: 12,
+              backgroundColor: isDark ? '#334155' : '#f1f5f9',
+              alignItems: 'center',
+            }}
+          >
+            <Text style={{ color: '#ef4444', fontSize: 12, fontWeight: '700' }}>
+              Cancel Search
+            </Text>
+          </TouchableOpacity>
+        </View>
+      )}
+
+      {/* ASSIGNED DRIVER & VEHICLE DETAILS HUD */}
+      {assignedDriver && activeBooking && (
+        <View
+          style={{
+            position: 'absolute',
+            left: 14,
+            right: 14,
+            bottom: Math.max(insets.bottom + 12, 18),
+            backgroundColor: isDark ? 'rgba(15, 23, 42, 0.98)' : 'rgba(255, 255, 255, 0.98)',
+            borderColor: '#10b981',
+            borderWidth: 2,
+            borderRadius: 24,
+            padding: 16,
+            zIndex: 999,
+            elevation: 22,
+            shadowColor: '#000',
+            shadowOffset: { width: 0, height: 8 },
+            shadowOpacity: 0.4,
+            shadowRadius: 12,
+          }}
+        >
+          {/* Status Badge */}
+          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+              <View
+                style={{
+                  width: 10,
+                  height: 10,
+                  borderRadius: 5,
+                  backgroundColor: activeBooking.status === 'in_progress' ? '#3b82f6' : (activeBooking.status === 'arrived' ? '#f59e0b' : '#10b981'),
+                  marginRight: 8,
+                }}
+              />
+              <Text
+                style={{
+                  color: activeBooking.status === 'in_progress' ? '#3b82f6' : (activeBooking.status === 'arrived' ? '#f59e0b' : '#10b981'),
+                  fontSize: 12,
+                  fontWeight: '800',
+                  letterSpacing: 0.5,
+                  textTransform: 'uppercase',
+                }}
+              >
+                {activeBooking.status === 'in_progress'
+                  ? 'TRIP IN PROGRESS 🚗'
+                  : (activeBooking.status === 'arrived' ? 'DRIVER ARRIVED AT PICKUP 📍' : 'DRIVER IS ON THE WAY 🟢')}
+              </Text>
+            </View>
+            <Text style={{ color: isDark ? '#94a3b8' : '#64748b', fontSize: 11, fontWeight: '700' }}>
+              0% Commission
+            </Text>
+          </View>
+
+          {/* Driver Info Header */}
+          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 14 }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', flex: 1, marginRight: 10 }}>
+              {assignedDriver.user?.avatar ? (
+                <Image
+                  source={{ uri: assignedDriver.user.avatar }}
+                  style={{ width: 48, height: 48, borderRadius: 24, marginRight: 12, borderWidth: 2, borderColor: '#10b981' }}
+                />
+              ) : (
+                <View
+                  style={{
+                    width: 48,
+                    height: 48,
+                    borderRadius: 24,
+                    backgroundColor: '#10b981',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    marginRight: 12,
+                  }}
+                >
+                  <Text style={{ color: '#ffffff', fontSize: 20, fontWeight: '800' }}>
+                    {(assignedDriver.user?.name || 'D')[0].toUpperCase()}
+                  </Text>
+                </View>
+              )}
+              <View style={{ flex: 1 }}>
+                <Text style={{ color: isDark ? '#ffffff' : '#0f172a', fontSize: 16, fontWeight: '800' }} numberOfLines={1}>
+                  {assignedDriver.user?.name || 'Verified Driver'}
+                </Text>
+                <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: 3 }}>
+                  <Ionicons name="star" size={13} color="#f59e0b" style={{ marginRight: 4 }} />
+                  <Text style={{ color: isDark ? '#94a3b8' : '#64748b', fontSize: 12, fontWeight: '700' }}>
+                    {assignedDriver.rating || '5.0'} • Verified Partner
+                  </Text>
+                </View>
+              </View>
+            </View>
+
+            {/* Call Driver Button */}
+            {assignedDriver.user?.phone ? (
+              <TouchableOpacity
+                onPress={() => Linking.openURL(`tel:${assignedDriver.user.phone}`).catch(() => {})}
+                style={{
+                  width: 44,
+                  height: 44,
+                  borderRadius: 22,
+                  backgroundColor: '#10b981',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  shadowColor: '#10b981',
+                  shadowOffset: { width: 0, height: 2 },
+                  shadowOpacity: 0.3,
+                  shadowRadius: 4,
+                  elevation: 4,
+                }}
+              >
+                <Ionicons name="call" size={20} color="#ffffff" />
+              </TouchableOpacity>
+            ) : null}
+          </View>
+
+          {/* Vehicle Details Card */}
+          <View
+            style={{
+              backgroundColor: isDark ? '#1e293b' : '#f8fafc',
+              borderColor: isDark ? '#334155' : '#e2e8f0',
+              borderWidth: 1,
+              borderRadius: 16,
+              padding: 12,
+              marginBottom: 12,
+              flexDirection: 'row',
+              alignItems: 'center',
+            }}
+          >
+            {assignedDriver.vehicle?.front_photo_url || assignedDriver.vehicle?.front_photo ? (
+              <Image
+                source={{ uri: assignedDriver.vehicle.front_photo_url || assignedDriver.vehicle.front_photo }}
+                style={{ width: 64, height: 48, borderRadius: 10, marginRight: 12, backgroundColor: '#334155' }}
+                resizeMode="cover"
+              />
+            ) : (
+              <View
+                style={{
+                  width: 64,
+                  height: 48,
+                  borderRadius: 10,
+                  backgroundColor: isDark ? '#334155' : '#e2e8f0',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  marginRight: 12,
+                }}
+              >
+                <Ionicons name="car-sport" size={26} color="#10b981" />
+              </View>
+            )}
+
+            <View style={{ flex: 1 }}>
+              <Text style={{ color: isDark ? '#ffffff' : '#0f172a', fontSize: 14, fontWeight: '800' }}>
+                {assignedDriver.vehicle?.make || 'Verified'} {assignedDriver.vehicle?.model || 'Vehicle'}
+                {assignedDriver.vehicle?.year ? ` (${assignedDriver.vehicle.year})` : ''}
+              </Text>
+              <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: 3 }}>
+                <View style={{ backgroundColor: '#10b981', paddingHorizontal: 7, paddingVertical: 2, borderRadius: 6, marginRight: 8 }}>
+                  <Text style={{ color: '#ffffff', fontSize: 11, fontWeight: '900', letterSpacing: 0.5 }}>
+                    {assignedDriver.vehicle?.plate_number || 'OGA-CAR'}
+                  </Text>
+                </View>
+                {assignedDriver.vehicle?.color ? (
+                  <Text style={{ color: isDark ? '#94a3b8' : '#64748b', fontSize: 11, fontWeight: '600' }}>
+                    Color: {assignedDriver.vehicle.color}
+                  </Text>
+                ) : null}
+              </View>
+            </View>
+          </View>
+
+          {/* Trip Summary & Fare */}
+          <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10, paddingHorizontal: 4 }}>
+            <View style={{ flex: 1, marginRight: 10 }}>
+              <Text style={{ color: isDark ? '#94a3b8' : '#64748b', fontSize: 11, fontWeight: '600' }}>
+                Destination
+              </Text>
+              <Text style={{ color: isDark ? '#ffffff' : '#0f172a', fontSize: 12, fontWeight: '700' }} numberOfLines={1}>
+                {activeBooking.dropoff_location}
+              </Text>
+            </View>
+            <View style={{ alignItems: 'flex-end' }}>
+              <Text style={{ color: isDark ? '#94a3b8' : '#64748b', fontSize: 11, fontWeight: '600' }}>
+                Trip Fare
+              </Text>
+              <Text style={{ color: '#10b981', fontSize: 16, fontWeight: '900' }}>
+                ₦{Number(activeBooking.agreed_rate || offerPrice).toLocaleString()}
+              </Text>
+            </View>
+          </View>
+
+          {/* Safety & Dismiss Actions */}
+          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 4 }}>
+            <TouchableOpacity
+              onPress={() => {
+                Alert.alert(
+                  'Emergency Assistance',
+                  'Do you need emergency support? Contacting local authorities and OgaDriver Safety Command.',
+                  [
+                    { text: 'Cancel', style: 'cancel' },
+                    { text: 'Call Emergency (112)', onPress: () => Linking.openURL('tel:112').catch(() => {}) }
+                  ]
+                );
+              }}
+              style={{
+                flexDirection: 'row',
+                alignItems: 'center',
+                backgroundColor: 'rgba(239, 68, 68, 0.1)',
+                paddingVertical: 7,
+                paddingHorizontal: 12,
+                borderRadius: 10,
+              }}
+            >
+              <Ionicons name="shield-checkmark" size={14} color="#ef4444" style={{ marginRight: 5 }} />
+              <Text style={{ color: '#ef4444', fontSize: 11, fontWeight: '800' }}>
+                Safety SOS
+              </Text>
+            </TouchableOpacity>
+
+            {activeBooking.status === 'accepted' && (
+              <TouchableOpacity
+                onPress={() => {
+                  Alert.alert(
+                    'Cancel Ride',
+                    'Are you sure you want to cancel this ride? The driver is already on their way.',
+                    [
+                      { text: 'Keep Ride', style: 'cancel' },
+                      {
+                        text: 'Cancel Ride',
+                        style: 'destructive',
+                        onPress: async () => {
+                          try {
+                            await bookingService.cancelBooking(activeBooking.id, 'Hirer cancelled');
+                          } catch (e) {}
+                          setActiveBooking(null);
+                          setAssignedDriver(null);
+                          setIsSearchingDriver(false);
+                        }
+                      }
+                    ]
+                  );
+                }}
+                style={{ paddingVertical: 7, paddingHorizontal: 12 }}
+              >
+                <Text style={{ color: isDark ? '#94a3b8' : '#64748b', fontSize: 11, fontWeight: '600' }}>
+                  Cancel Ride
+                </Text>
+              </TouchableOpacity>
+            )}
+          </View>
+        </View>
+      )}
+
       {/* MAP LOCATION PICKER MODAL */}
       <MapLocationPickerModal
         visible={pickerVisible}

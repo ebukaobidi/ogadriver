@@ -407,10 +407,29 @@ class JobController extends Controller
     public function apply(Request $request, string $id): JsonResponse
     {
         $user = $request->user();
-        if (!$user->isSuperAdmin() && (!$user->driver || $user->driver->id != $request->driver_id)) {
+        if (!$user) {
+            return response()->json(['success' => false, 'message' => 'Unauthenticated.'], 401);
+        }
+
+        // Auto-resolve driver ID from authenticated driver user or request
+        $driverId = $request->input('driver_id') ?: ($user->driver?->id ?? \App\Models\Driver::where('user_id', $user->id)->value('id'));
+        if (!$driverId && ($user->isDriver() || ($user->role && $user->role->slug === 'driver'))) {
+            $driver = \App\Models\Driver::firstOrCreate(
+                ['user_id' => $user->id],
+                ['rating' => 0.00, 'total_jobs' => 0, 'is_verified' => false, 'status' => 'active', 'hire_points' => 100]
+            );
+            $driverId = $driver->id;
+        }
+
+        if (!$driverId) {
+            return response()->json(['success' => false, 'message' => 'Only registered drivers can apply for jobs.'], 403);
+        }
+
+        if (!$user->isSuperAdmin() && ($user->driver && $user->driver->id != $driverId)) {
             return response()->json(['success' => false, 'message' => 'Unauthorized'], 403);
         }
 
+        $request->merge(['driver_id' => $driverId]);
         $request->validate([
             'driver_id' => 'required|exists:drivers,id',
             'proposed_amount' => 'nullable|numeric|min:0',
@@ -418,7 +437,41 @@ class JobController extends Controller
         ]);
 
         $job = TransportJob::findOrFail($id);
-        $driver = \App\Models\Driver::findOrFail($request->driver_id);
+        $driver = \App\Models\Driver::with('user')->findOrFail($driverId);
+
+        // Phase 06.2A.1: Delegate to authoritative atomic CommercialTransactionService
+        if ($driver->user) {
+            $txService = app(\App\Services\CommercialTransactionService::class);
+            $idempotencyKey = $request->header('Idempotency-Key') ?: $request->input('idempotency_key');
+            $quoteId = $request->input('quote_id');
+            $txResult = $txService->executeJobApplication(
+                $driver->user,
+                $job,
+                $idempotencyKey ? (string) $idempotencyKey : null,
+                $quoteId ? (string) $quoteId : null,
+                $request->only(['proposed_amount', 'cover_letter'])
+            );
+
+            if (!($txResult['success'] ?? false)) {
+                return response()->json([
+                    'success' => false,
+                    'error_code' => $txResult['error_code'] ?? 'APPLICATION_REJECTED',
+                    'message' => $txResult['message'] ?? 'Unable to submit job application.',
+                    'blocking_reasons' => $txResult['blocking_reasons'] ?? [],
+                ], (int) ($txResult['status'] ?? 403));
+            }
+
+            $application = JobApplication::find($txResult['application_id']);
+
+            return response()->json([
+                'success' => true,
+                'message' => 'Application submitted successfully',
+                'data' => $application,
+                'transaction_reference' => $txResult['transaction_reference'] ?? null,
+                'charged_kobo' => $txResult['charged_kobo'] ?? 0,
+                'wallet_balance_kobo' => $txResult['wallet_balance_kobo'] ?? null,
+            ], 201);
+        }
 
         // Check if job is open for applications
         if (!in_array($job->status, ['published', 'assigned'])) {
@@ -449,46 +502,84 @@ class JobController extends Controller
         }
 
         // =========================================================================
-        // Upwork-Style Point & Active Subscription Verification for Hire Jobs
+        // Drivers Without Car: Upwork-Style Points (₦150 per application, min deposit ₦5,000)
+        // Drivers With Car: Active subscription verification
         // =========================================================================
+        $isDriverWithoutCar = in_array(strtolower($driver->status ?? ''), ['without_car', 'no_car'])
+            || in_array(strtolower($driver->operating_category ?? ''), ['without_car', 'no_car'])
+            || in_array(strtolower($driver->driver_category ?? ''), ['without_car', 'no_car'])
+            || in_array(strtolower($driver->driver_status ?? ''), ['without_car', 'no_car'])
+            || (\App\Models\DriverVehicle::where('driver_id', $driver->id)->count() === 0);
+
         $monetizationMode = \App\Models\ApiSetting::getValue('hire_monetization_mode', 'driver_points');
-        $pointsRequired = (int) \App\Models\ApiSetting::getValue('points_per_hire_application', 2); // Default: 2 points
-        $costPerPoint = (float) \App\Models\ApiSetting::getValue('cost_per_hire_point', 150.0); // ₦150 per point (2 pts = ₦300)
+        $pointsRequired = 1; // 1 Hire Point per job application = ₦150
+        $costPerPoint = 150.0; // ₦150 per application
 
-        // If Model C (Driver Points) or Hybrid is active, require Hire Points
-        if (in_array($monetizationMode, ['driver_points', 'hybrid'])) {
-            $driverPoints = (int) ($driver->hire_points ?? 0);
-
-            if ($driverPoints < $pointsRequired) {
-                return response()->json([
-                    'success' => false,
-                    'requires_hire_points' => true,
-                    'current_points' => $driverPoints,
-                    'points_required' => $pointsRequired,
-                    'cost_to_credit' => $pointsRequired * $costPerPoint,
-                    'message' => "You need {$pointsRequired} Hire Points to apply for this job. Your current balance is {$driverPoints} points. Top up with as low as ₦" . number_format($pointsRequired * $costPerPoint, 0) . ".",
-                ], 402);
-            }
+        // Check if driver has an active subscription
+        $hasActiveSub = $driver->subscription_expires_at && $driver->subscription_expires_at > now();
+        if (!$hasActiveSub && class_exists('\App\Models\Subscription')) {
+            $hasActiveSub = \App\Models\Subscription::where('user_id', $user->id)
+                ->where('status', 'active')
+                ->where('ends_at', '>', now())
+                ->exists();
         }
 
-        // Must be on active subscription or have an active daily/monthly pass
-        $requireActiveSub = \App\Models\ApiSetting::getValue('require_active_subscription_for_hire', true);
-        if ($requireActiveSub) {
-            $hasActiveSub = $driver->subscription_expires_at && $driver->subscription_expires_at > now();
-            if (!$hasActiveSub && class_exists('\App\Models\Subscription')) {
-                $hasActiveSub = \App\Models\Subscription::where('user_id', $user->id)
-                    ->where('status', 'active')
-                    ->where('ends_at', '>', now())
-                    ->exists();
-            }
+        // Drivers with car on an active subscription DO NOT need points/credit!
+        // Their subscription already covers all job applications and trips.
+        $isDriverWithCarSubscribed = !$isDriverWithoutCar && $hasActiveSub;
+        $needsHirePoints = $isDriverWithoutCar;
 
-            if (!$hasActiveSub) {
-                return response()->json([
-                    'success' => false,
-                    'requires_subscription' => true,
-                    'message' => 'Drivers must have an active hailing or daily driver subscription to apply for Hire jobs. Please activate your subscription or daily pass.',
-                ], 403);
+        // If driver with car has NO active subscription, require subscription
+        if (!$isDriverWithoutCar && !$hasActiveSub) {
+            return response()->json([
+                'success' => false,
+                'requires_subscription' => true,
+                'message' => 'Drivers with car must have an active subscription (Daily, Weekly, Monthly) to apply for available jobs and contracts. Please activate your subscription.',
+            ], 403);
+        }
+
+        // Drivers without car use points (₦150 per application, min deposit ₦5,000)
+        if ($needsHirePoints) {
+            $driverPoints = (int) ($driver->hire_points ?? 0);
+            $wallet = $user->wallet;
+            $walletBalance = (float) ($wallet?->available_balance ?? $wallet?->balance ?? 0);
+
+            if ($driverPoints < $pointsRequired) {
+                // If wallet has at least ₦150, auto-deduct and credit 1 point
+                if ($wallet && $walletBalance >= $costPerPoint) {
+                    $wallet->decrement('balance', $costPerPoint);
+                    if (isset($wallet->available_balance)) {
+                        $wallet->decrement('available_balance', $costPerPoint);
+                    }
+                    $driverPoints += 1;
+                    $driver->hire_points = $driverPoints;
+                    $driver->save();
+
+                    \App\Models\HirePointTransaction::create([
+                        'driver_id' => $driver->id,
+                        'type' => 'credit',
+                        'points' => 1,
+                        'balance_before' => $driverPoints - 1,
+                        'balance_after' => $driverPoints,
+                        'reason' => 'auto_wallet_point_conversion',
+                        'cost_amount' => $costPerPoint,
+                        'currency' => 'NGN',
+                    ]);
+                } else {
+                    return response()->json([
+                        'success' => false,
+                        'requires_hire_points' => true,
+                        'current_points' => $driverPoints,
+                        'points_required' => $pointsRequired,
+                        'cost_per_application' => $costPerPoint,
+                        'min_deposit' => 5000,
+                        'message' => "Drivers without car use Hire Points (₦150 per job application). Your current balance is {$driverPoints} points. Please top up your wallet (minimum deposit is ₦5,000) to apply.",
+                    ], 402);
+                }
             }
+        } else {
+            // Subscribed drivers with car do not expend hire points
+            $pointsRequired = 0;
         }
 
         return DB::transaction(function () use ($job, $driver, $request, $monetizationMode, $pointsRequired, $costPerPoint) {

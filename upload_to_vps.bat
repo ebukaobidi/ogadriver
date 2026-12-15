@@ -6,18 +6,22 @@ echo ======================================================================
 echo             OGADRIVER - VPS AUTOMATIC UPLOADER
 echo ======================================================================
 echo.
-echo Target Server: 169.58.115.46
+if "%OGADRIVER_VPS_HOST%"=="" (
+    echo [ERROR] Set OGADRIVER_VPS_HOST environment variable before running.
+    exit /b 1
+)
+echo Target Server: %OGADRIVER_VPS_HOST%
 echo Source File:   C:\xampp\htdocs\ogadriver.ng\ogadriver_deploy.zip
 echo Destination:   /var/www/ogadriver_deploy.zip
 echo.
 echo ======================================================================
-echo [INFO] When prompted below, type your VPS root password and press Enter.
+echo [INFO] When prompted below, type your VPS password and press Enter.
 echo        (Note: the password letters will be hidden as you type)
 echo ======================================================================
 echo.
 
 cd /d C:\xampp\htdocs\ogadriver.ng
-scp .\ogadriver_deploy.zip root@169.58.115.46:/var/www/
+scp .\ogadriver_deploy.zip root@%OGADRIVER_VPS_HOST%:/var/www/
 
 echo.
 if %errorlevel% equ 0 (

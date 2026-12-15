@@ -271,7 +271,7 @@ export default function SavedPlacesScreen({ navigation }) {
           >
             <Ionicons name="arrow-back" size={20} color={isDark ? '#ffffff' : '#0f172a'} />
           </TouchableOpacity>
-          <Text style={{ color: isDark ? '#ffffff' : '#0f172a' }} className="font-semibold text-lg tracking-tight">
+          <Text style={{ color: isDark ? '#ffffff' : '#0f172a' , letterSpacing: -0.45 }} className="font-semibold text-lg">
             Saved Places
           </Text>
         </View>
@@ -293,7 +293,7 @@ export default function SavedPlacesScreen({ navigation }) {
         {/* Subtitle banner */}
         <View className="px-5 pt-4 pb-2">
           <Text style={{ color: isDark ? '#94a3b8' : '#64748b' }} className="text-xs leading-5">
-            Save your favorite frequent destinations for 1-tap route planning during rides and chauffeur hires.
+            Save your favorite frequent destinations for 1-tap route planning during rides and driver hires.
           </Text>
         </View>
 
@@ -438,7 +438,7 @@ export default function SavedPlacesScreen({ navigation }) {
         {/* CUSTOM PLACES SECTION */}
         <View className="mt-6">
           <View className="px-5 mb-2">
-            <Text style={{ color: isDark ? '#94a3b8' : '#64748b' }} className="text-[11px] font-bold uppercase tracking-wider">
+            <Text style={{ color: isDark ? '#94a3b8' : '#64748b' , letterSpacing: 0.55 }} className="text-[11px] font-bold uppercase">
               Custom Saved Spots
             </Text>
           </View>
@@ -461,7 +461,7 @@ export default function SavedPlacesScreen({ navigation }) {
                 onPress={() => setAddModalVisible(true)}
                 className="mt-4 bg-emerald-500 py-2.5 px-5 rounded-xl shadow-sm active:opacity-80"
               >
-                <Text className="text-white font-bold text-xs uppercase tracking-wider">
+                <Text style={{ letterSpacing: 0.6 }} className="text-white font-bold text-xs uppercase">
                   + Add New Spot
                 </Text>
               </TouchableOpacity>
@@ -528,7 +528,7 @@ export default function SavedPlacesScreen({ navigation }) {
                   <Ionicons name="location" size={22} color="#10b981" />
                 </View>
                 <View>
-                  <Text style={{ color: isDark ? '#ffffff' : '#0f172a' }} className="text-lg font-semibold tracking-tight">
+                  <Text style={{ color: isDark ? '#ffffff' : '#0f172a' , letterSpacing: -0.45 }} className="text-lg font-semibold">
                     Add New Saved Place
                   </Text>
                   <Text style={{ color: isDark ? '#94a3b8' : '#64748b' }} className="text-xs">
@@ -620,7 +620,7 @@ export default function SavedPlacesScreen({ navigation }) {
                 onPress={handleAddCustomPlace}
                 className="flex-1 py-3.5 rounded-xl bg-emerald-500 active:bg-emerald-600 items-center justify-center shadow-md shadow-emerald-500/20"
               >
-                <Text className="text-white font-bold text-xs uppercase tracking-wider">
+                <Text style={{ letterSpacing: 0.6 }} className="text-white font-bold text-xs uppercase">
                   Save Place
                 </Text>
               </TouchableOpacity>

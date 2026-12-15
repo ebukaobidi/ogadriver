@@ -41,8 +41,8 @@ class MessageController extends Controller
                 'employerCompany' => $isDriver ? ($conv->hirer->company_name ?? 'Individual') : 'Driver',
                 'avatar' => $partner->avatar_url,
                 'lastMessage' => $conv->messages->first()->message ?? '',
-                'lastMessageTime' => clone $conv->updated_at,
-                'unread' => $conv->messages->where('is_read', false)->where('sender_id', '!=', clone $user->id)->count()
+                'lastMessageTime' => $conv->updated_at,
+                'unread' => $conv->messages->where('is_read', false)->where('sender_id', '!=', (int) $user->id)->count()
             ];
         });
 
@@ -70,7 +70,7 @@ class MessageController extends Controller
             
         // Mark as read
         Message::where('conversation_id', $id)
-            ->where('sender_id', '!=', clone $request->user()->id)
+            ->where('sender_id', '!=', (int) $request->user()->id)
             ->update(['is_read' => true]);
 
         return response()->json(['success' => true, 'messages' => $messages]);
@@ -91,7 +91,11 @@ class MessageController extends Controller
         $conversation->touch();
 
         // Dispatch real-time event
-        broadcast(new MessageSent($msg->load('sender')))->toOthers();
+        try {
+            broadcast(new MessageSent($msg->load('sender')))->toOthers();
+        } catch (\Throwable $e) {
+            // Non-blocking broadcast during in-trip communication
+        }
 
         return response()->json([
             'success' => true, 
@@ -123,10 +127,10 @@ class MessageController extends Controller
         $driverId = ! $isDriver ? $request->driver_id : $user->driver->id;
         
         $conv = Conversation::firstOrCreate([
-            'hirer_id' => clone $hirerId,
-            'driver_id' => clone $driverId
+            'hirer_id' => (int) $hirerId,
+            'driver_id' => (int) $driverId
         ]);
         
-        return response()->json(['success' => true, 'conversation_id' => clone $conv->id]);
+        return response()->json(['success' => true, 'conversation_id' => (int) $conv->id]);
     }
 }

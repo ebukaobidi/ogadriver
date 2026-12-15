@@ -357,7 +357,7 @@ export default function ScheduleScreen({ navigation }) {
             {loading ? (
               <ActivityIndicator color="#090d16" />
             ) : (
-              <Text className="text-slate-950 font-normal text-xs uppercase tracking-wider">
+              <Text style={{ letterSpacing: 0.6 }} className="text-slate-950 font-normal text-xs uppercase">
                 Save Availability
               </Text>
             )}

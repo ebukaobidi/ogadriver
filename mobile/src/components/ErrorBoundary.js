@@ -1,7 +1,6 @@
 import React from 'react';
-import { View, Text, TouchableOpacity, ScrollView, Platform } from 'react-native';
+import { View, Text, TouchableOpacity, ScrollView } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import * as Updates from 'expo-updates';
 
 export default class ErrorBoundary extends React.Component {
   constructor(props) {
@@ -19,15 +18,7 @@ export default class ErrorBoundary extends React.Component {
   }
 
   handleRestart = async () => {
-    try {
-      if (Platform.OS !== 'web' && Updates.reloadAsync) {
-        await Updates.reloadAsync();
-      } else {
-        this.setState({ hasError: false, error: null, errorInfo: null });
-      }
-    } catch (e) {
-      this.setState({ hasError: false, error: null, errorInfo: null });
-    }
+    this.setState({ hasError: false, error: null, errorInfo: null });
   };
 
   render() {

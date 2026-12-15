@@ -118,7 +118,7 @@ export default function ProposalsScreen({ navigation }) {
 
           <View className="flex-1">
             <Text style={{ color: themeStyles.primaryText }} className="font-bold text-base">
-              {item.title || 'Executive Private Chauffeur'}
+              {item.title || 'Executive Personal Driver'}
             </Text>
             <View className="flex-row items-center mt-1">
               <View className="bg-emerald-500/15 px-2 py-0.5 rounded-full border border-emerald-500/30 flex-row items-center">
@@ -217,7 +217,7 @@ export default function ProposalsScreen({ navigation }) {
 
         {/* Page Title & Green Briefcase Icon */}
         <View className="flex-row justify-between items-center mb-3">
-          <Text style={{ color: themeStyles.titleText }} className="font-black text-xl tracking-wide">
+          <Text style={{ color: themeStyles.titleText , letterSpacing: 0.5 }} className="font-black text-xl">
             JOB OFFERS & PROPOSALS
           </Text>
           <View 
@@ -302,7 +302,7 @@ export default function ProposalsScreen({ navigation }) {
               {renderOfferCard({
                 item: {
                   id: 1,
-                  title: 'Executive Private Chauffeur',
+                  title: 'Executive Personal Driver',
                   amount: 250000,
                   rate_type: 'mo',
                   pickup_location: 'Maitama, Abuja'

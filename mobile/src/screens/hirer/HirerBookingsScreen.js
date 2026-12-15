@@ -8,10 +8,12 @@ import {
   ActivityIndicator,
   Alert,
   RefreshControl,
+  Modal,
+  TextInput,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
-import { bookingService, extractArray } from '../../api/api';
+import api, { bookingService, extractArray } from '../../api/api';
 import { useTheme } from '../../context/ThemeContext';
 
 export default function HirerBookingsScreen({ navigation }) {
@@ -20,6 +22,38 @@ export default function HirerBookingsScreen({ navigation }) {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [filter, setFilter] = useState('all'); // all, in_progress, pending, completed
+  const [ratingModalVisible, setRatingModalVisible] = useState(false);
+  const [selectedBooking, setSelectedBooking] = useState(null);
+  const [ratingScore, setRatingScore] = useState(5);
+  const [reviewText, setReviewText] = useState('');
+  const [submittingRating, setSubmittingRating] = useState(false);
+
+  const openRatingModal = (booking) => {
+    setSelectedBooking(booking);
+    setRatingScore(5);
+    setReviewText('');
+    setRatingModalVisible(true);
+  };
+
+  const handleSubmitRating = async () => {
+    if (!selectedBooking) return;
+    try {
+      setSubmittingRating(true);
+      await api.post(`/bookings/${selectedBooking.id}/review`, {
+        score: ratingScore,
+        review_text: reviewText.trim() || undefined,
+      });
+      Alert.alert('Rating Submitted', 'Thank you for rating your driver!');
+      setRatingModalVisible(false);
+      setSelectedBooking(null);
+      loadBookings();
+    } catch (err) {
+      const msg = err.response?.data?.message || 'Could not submit rating. Please try again.';
+      Alert.alert('Notice', msg);
+    } finally {
+      setSubmittingRating(false);
+    }
+  };
 
   useEffect(() => {
     loadBookings();
@@ -148,7 +182,7 @@ export default function HirerBookingsScreen({ navigation }) {
                 className="text-xs ml-1 font-normal"
                 numberOfLines={1}
               >
-                {item.driver?.user?.name ? `Chauffeur: ${item.driver.user.name}` : 'Awaiting verified driver'}
+                {item.driver?.user?.name ? `Driver: ${item.driver.user.name}` : 'Awaiting verified driver'}
               </Text>
             </View>
           </View>
@@ -159,7 +193,7 @@ export default function HirerBookingsScreen({ navigation }) {
             className="flex-row items-center px-2.5 py-1 rounded-full border"
           >
             <Ionicons name={badge.icon} size={11} color={badge.text} style={{ marginRight: 3 }} />
-            <Text style={{ color: badge.text }} className="text-[10px] font-normal uppercase tracking-wider">
+            <Text style={{ color: badge.text , letterSpacing: 0.5 }} className="text-[10px] font-normal uppercase">
               {badge.label}
             </Text>
           </View>
@@ -205,6 +239,45 @@ export default function HirerBookingsScreen({ navigation }) {
           </View>
         </View>
 
+        {/* Visual Trip Timeline */}
+        <View style={{ backgroundColor: isDark ? 'rgba(15,23,42,0.6)' : '#f8fafc', borderColor: isDark ? '#1e293b' : '#e2e8f0' }} className="border rounded-xl p-2.5 mb-3">
+          <View className="flex-row items-center justify-between">
+            <View className="items-center">
+              <View className="w-5 h-5 rounded-full bg-emerald-500 items-center justify-center">
+                <Ionicons name="checkmark" size={12} color="#ffffff" />
+              </View>
+              <Text style={{ color: isDark ? '#94a3b8' : '#64748b' }} className="text-[9px] mt-1 font-semibold">Booked</Text>
+            </View>
+
+            <View className={`flex-1 h-0.5 mx-1 ${['accepted', 'in_progress', 'completed'].includes(item.status) ? 'bg-emerald-500' : (isDark ? 'bg-slate-700' : 'bg-slate-300')}`} />
+
+            <View className="items-center">
+              <View className={`w-5 h-5 rounded-full items-center justify-center ${['accepted', 'in_progress', 'completed'].includes(item.status) ? 'bg-emerald-500' : (isDark ? 'bg-slate-800' : 'bg-slate-200')}`}>
+                <Ionicons name={['accepted', 'in_progress', 'completed'].includes(item.status) ? 'checkmark' : 'person'} size={11} color={['accepted', 'in_progress', 'completed'].includes(item.status) ? '#ffffff' : '#64748b'} />
+              </View>
+              <Text style={{ color: isDark ? '#94a3b8' : '#64748b' }} className="text-[9px] mt-1 font-semibold">Assigned</Text>
+            </View>
+
+            <View className={`flex-1 h-0.5 mx-1 ${['in_progress', 'completed'].includes(item.status) ? 'bg-emerald-500' : (isDark ? 'bg-slate-700' : 'bg-slate-300')}`} />
+
+            <View className="items-center">
+              <View className={`w-5 h-5 rounded-full items-center justify-center ${['in_progress', 'completed'].includes(item.status) ? 'bg-emerald-500' : (isDark ? 'bg-slate-800' : 'bg-slate-200')}`}>
+                <Ionicons name={['in_progress', 'completed'].includes(item.status) ? (item.status === 'completed' ? 'checkmark' : 'car') : 'car-outline'} size={11} color={['in_progress', 'completed'].includes(item.status) ? '#ffffff' : '#64748b'} />
+              </View>
+              <Text style={{ color: isDark ? '#94a3b8' : '#64748b' }} className="text-[9px] mt-1 font-semibold">In Transit</Text>
+            </View>
+
+            <View className={`flex-1 h-0.5 mx-1 ${item.status === 'completed' ? 'bg-emerald-500' : (isDark ? 'bg-slate-700' : 'bg-slate-300')}`} />
+
+            <View className="items-center">
+              <View className={`w-5 h-5 rounded-full items-center justify-center ${item.status === 'completed' ? 'bg-emerald-500' : (isDark ? 'bg-slate-800' : 'bg-slate-200')}`}>
+                <Ionicons name={item.status === 'completed' ? 'trophy' : 'flag-outline'} size={11} color={item.status === 'completed' ? '#ffffff' : '#64748b'} />
+              </View>
+              <Text style={{ color: isDark ? '#94a3b8' : '#64748b' }} className="text-[9px] mt-1 font-semibold">Done</Text>
+            </View>
+          </View>
+        </View>
+
         {/* Meta Info Row: Vehicle & Date */}
         <View className="flex-row items-center justify-between py-2 border-t border-b border-slate-700/10 dark:border-slate-800 mb-3">
           <View className="flex-row items-center">
@@ -225,7 +298,7 @@ export default function HirerBookingsScreen({ navigation }) {
         {isExpiringSoon && (
           <View className="bg-emerald-500/10 border border-emerald-500/25 px-2.5 py-1.5 rounded-lg mb-3 flex-row items-center">
             <Ionicons name="alert-circle-outline" size={14} color="#10b981" style={{ marginRight: 4 }} />
-            <Text className="text-emerald-500 text-[10px] font-normal uppercase tracking-wider">
+            <Text style={{ letterSpacing: 0.5 }} className="text-emerald-500 text-[10px] font-normal uppercase">
               Engagement Expiring Soon • Renew Contract
             </Text>
           </View>
@@ -263,6 +336,16 @@ export default function HirerBookingsScreen({ navigation }) {
                 className="px-3 py-2 rounded-xl bg-amber-500/10 border border-amber-500/30 items-center justify-center mr-2"
               >
                 <Text className="text-amber-500 text-xs font-normal">Log Report</Text>
+              </TouchableOpacity>
+            )}
+
+            {item.status === 'completed' && (
+              <TouchableOpacity
+                onPress={() => openRatingModal(item)}
+                className="px-3 py-2 rounded-xl bg-amber-500/10 border border-amber-500/30 flex-row items-center justify-center mr-2"
+              >
+                <Ionicons name="star" size={13} color="#f59e0b" style={{ marginRight: 4 }} />
+                <Text className="text-amber-500 text-xs font-semibold">Rate</Text>
               </TouchableOpacity>
             )}
 
@@ -396,7 +479,7 @@ export default function HirerBookingsScreen({ navigation }) {
                 className="bg-emerald-500 active:bg-emerald-600 px-5 py-2.5 rounded-xl flex-row items-center shadow-sm"
               >
                 <Ionicons name="add-circle-outline" size={16} color="#ffffff" style={{ marginRight: 6 }} />
-                <Text className="text-white font-normal text-xs uppercase tracking-wider">
+                <Text style={{ letterSpacing: 0.6 }} className="text-white font-normal text-xs uppercase">
                   Book a Ride Now
                 </Text>
               </TouchableOpacity>
@@ -404,6 +487,75 @@ export default function HirerBookingsScreen({ navigation }) {
           }
         />
       )}
+      {/* Rating & Review Modal */}
+      <Modal
+        visible={ratingModalVisible}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setRatingModalVisible(false)}
+      >
+        <View style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.7)', alignItems: 'center', justifyContent: 'center', padding: 24 }}>
+          <View style={{ width: '100%', maxWidth: 360, backgroundColor: isDark ? '#0f172a' : '#ffffff', borderRadius: 20, padding: 24, borderWidth: 1, borderColor: isDark ? '#1e293b' : '#e2e8f0' }}>
+            <Text style={{ color: isDark ? '#ffffff' : '#0f172a' }} className="text-lg font-bold text-center mb-1">
+              Rate Your Driver
+            </Text>
+            <Text style={{ color: isDark ? '#94a3b8' : '#64748b' }} className="text-xs text-center mb-5">
+              {selectedBooking?.driver?.user?.name ? `How was your trip with ${selectedBooking.driver.user.name}?` : 'How was your driving experience?'}
+            </Text>
+
+            {/* Interactive Stars */}
+            <View className="flex-row justify-center items-center mb-5 space-x-2">
+              {[1, 2, 3, 4, 5].map((star) => (
+                <TouchableOpacity key={star} onPress={() => setRatingScore(star)} className="p-1">
+                  <Ionicons
+                    name={star <= ratingScore ? 'star' : 'star-outline'}
+                    size={32}
+                    color="#f59e0b"
+                  />
+                </TouchableOpacity>
+              ))}
+            </View>
+
+            {/* Comment Input */}
+            <TextInput
+              value={reviewText}
+              onChangeText={setReviewText}
+              placeholder="Leave a comment (punctuality, courteousness, vehicle cleanliness)..."
+              placeholderTextColor={isDark ? '#64748b' : '#94a3b8'}
+              multiline
+              numberOfLines={3}
+              style={{
+                backgroundColor: isDark ? '#1e293b' : '#f8fafc',
+                borderColor: isDark ? '#334155' : '#cbd5e1',
+                color: isDark ? '#ffffff' : '#0f172a',
+                textAlignVertical: 'top',
+              }}
+              className="border rounded-xl p-3 text-xs mb-5"
+            />
+
+            <TouchableOpacity
+              onPress={handleSubmitRating}
+              disabled={submittingRating}
+              className="bg-emerald-500 py-3.5 rounded-xl items-center justify-center mb-2"
+            >
+              {submittingRating ? (
+                <ActivityIndicator color="#ffffff" size="small" />
+              ) : (
+                <Text style={{ letterSpacing: 0.6 }} className="text-white font-bold text-xs uppercase">
+                  Submit Rating
+                </Text>
+              )}
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              onPress={() => setRatingModalVisible(false)}
+              className="py-2 items-center"
+            >
+              <Text style={{ color: isDark ? '#64748b' : '#94a3b8' }} className="text-xs">Cancel</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
     </SafeAreaView>
   );
 }

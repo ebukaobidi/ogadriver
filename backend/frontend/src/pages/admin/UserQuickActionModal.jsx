@@ -76,7 +76,7 @@ function UserQuickActionModal({ user, onClose, onRefresh }) {
       hirer:  "bg-purple-500/10 text-purple-400 border-purple-500/20",
       admin:  "bg-brandMint/10 text-brandMint border-brandMint/20",
     }[role] ?? "bg-slate-800 text-slate-300 border-slate-700";
-    const label = { driver: "Operative", hirer: "Employer", admin: "Admin" }[role] ?? role;
+    const label = { driver: "Driver", hirer: "Employer", admin: "Admin" }[role] ?? role;
     return (
       <span className={`text-[10px] font-mono px-2 py-1 rounded uppercase font-bold tracking-widest border ${cls}`}>
         {label}

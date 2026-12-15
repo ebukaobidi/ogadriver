@@ -33,6 +33,17 @@ export default function ReferralScreen({ navigation }) {
       const res = await api.get(endpoint).catch(() => null);
       if (res?.data?.data) {
         setReferral(res.data.data);
+      } else if (user) {
+        setReferral({
+          referral_code: user.referral_code || ('OGA' + String(user.id || '888').padStart(4, '0')),
+          wallet_balance: user.wallet_balance || user.wallet?.balance || 0,
+          points_balance: user.loyalty_points || 1000,
+          pending_balance: user.referral_pending_balance || 0,
+          claimable_balance: user.referral_balance || 0,
+          referred_drivers_count: 0,
+          referred_riders_count: 0,
+          total_earned: 0,
+        });
       }
     } catch (error) {
       console.log('Error fetching referral:', error);
@@ -129,7 +140,7 @@ export default function ReferralScreen({ navigation }) {
             onPress={handleShare}
           >
             <Ionicons name="share-social-outline" size={18} color="#090d16" />
-            <Text className="text-slate-950 font-normal text-xs uppercase tracking-wider ml-2">
+            <Text style={{ letterSpacing: 0.6 }} className="text-slate-950 font-normal text-xs uppercase ml-2">
               Share Link & Code
             </Text>
           </TouchableOpacity>

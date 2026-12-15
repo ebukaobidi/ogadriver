@@ -3,7 +3,7 @@
     "name": "OgaDriver Partner",
     "slug": "ogadriver",
     "scheme": "ogadriver-partner",
-    "version": "0.1",
+    "version": "1.0.3",
     "orientation": "portrait",
     "icon": "./assets/driver-icon.png",
     "userInterfaceStyle": "dark",
@@ -17,16 +17,16 @@
       "bundleIdentifier": "com.ogadriver.partner",
       "buildNumber": "1",
       "infoPlist": {
-        "NSLocationAlwaysAndWhenInUseUsageDescription": "OgaDriver Partner needs background location tracking to dispatch nearby ride opportunities and enable live GPS trip tracking.",
-        "NSLocationWhenInUseUsageDescription": "OgaDriver Partner needs location access to broadcast your position to nearby hirers.",
-        "NSCameraUsageDescription": "Camera access required for facial verification and document uploads.",
-        "NSPhotoLibraryUsageDescription": "Photo library access required for uploading driver credentials.",
-        "NSMicrophoneUsageDescription": "Microphone access for voice notes and SOS emergency support."
+        "NSLocationAlwaysAndWhenInUseUsageDescription": "OgaDriver Partner uses your location to receive nearby trip requests and provide turn-by-turn navigation during active trips.",
+        "NSLocationWhenInUseUsageDescription": "OgaDriver Partner uses your location to show available ride requests in your area.",
+        "NSCameraUsageDescription": "OgaDriver Partner needs camera access to take verification photos and upload your driver credentials.",
+        "NSPhotoLibraryUsageDescription": "OgaDriver Partner needs photo access to upload required driver documentation.",
+        "NSMicrophoneUsageDescription": "OgaDriver uses the microphone for the Oga Radio walkie-talkie so nearby partners can communicate about traffic, hazards and jobs."
       }
     },
     "android": {
       "package": "com.ogadriver.partner",
-      "versionCode": 1,
+      "versionCode": 5,
       "config": {
         "googleMaps": {
           "apiKey": "AIzaSyBP9tHyIKJBMUaFqNjqadXzG9iYHqS9uY0"
@@ -35,20 +35,18 @@
       "permissions": [
         "ACCESS_FINE_LOCATION",
         "ACCESS_COARSE_LOCATION",
-        "ACCESS_BACKGROUND_LOCATION",
+        "POST_NOTIFICATIONS",
         "FOREGROUND_SERVICE",
         "CAMERA",
-        "READ_EXTERNAL_STORAGE",
-        "WRITE_EXTERNAL_STORAGE",
-        "RECORD_AUDIO",
-        "RECEIVE_BOOT_COMPLETED",
-        "VIBRATE"
+        "VIBRATE",
+        "RECORD_AUDIO"
       ],
       "adaptiveIcon": {
         "backgroundColor": "#0f172a",
         "foregroundImage": "./assets/android-driver-foreground.png",
         "backgroundImage": "./assets/android-icon-background.png"
-      }
+      },
+      "softwareKeyboardLayoutMode": "resize"
     },
     "web": {
       "favicon": "./assets/favicon.png",

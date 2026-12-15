@@ -79,7 +79,7 @@ export default function ChatScreen({ route, navigation }) {
       </View>
 
       <KeyboardAvoidingView
-        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
         className="flex-1 px-4 pt-4"
       >
         {loading ? (
@@ -159,3 +159,4 @@ export default function ChatScreen({ route, navigation }) {
     </SafeAreaView>
   );
 }
+

@@ -25,7 +25,7 @@ class AdminDriverController extends Controller
 
     private function getDriversQuery(Request $request)
     {
-        $query = Driver::with(['user.activeSubscription', 'guarantors']);
+        $query = Driver::with(['user.activeSubscription', 'guarantors', 'vehicle']);
 
         // Search
         if ($request->has('search') && !empty($request->search)) {
@@ -46,6 +46,23 @@ class AdminDriverController extends Controller
             }
         }
 
+        // Driver Category filter (With Car vs Without Car)
+        if ($request->has('category') && $request->category !== 'all') {
+            $category = $request->category;
+            if ($category === 'with_car') {
+                $query->where(function($q) {
+                    $q->where('has_vehicle', true)
+                      ->orWhereIn('service_mode', ['driver_with_vehicle', 'both']);
+                });
+            } elseif ($category === 'no_car') {
+                $query->where(function($q) {
+                    $q->where('has_vehicle', false)
+                      ->orWhereNull('has_vehicle')
+                      ->orWhere('service_mode', 'driver_only');
+                });
+            }
+        }
+
         $paginatedDrivers = $query->orderBy('created_at', 'desc')->paginate(10);
 
         $paginatedDrivers->through(function ($driver) {
@@ -60,15 +77,40 @@ class AdminDriverController extends Controller
 
     private function mapDriverListItem(Driver $driver): array
     {
-        // Map guarantor status
-        $guarantorStatus = 'Pending';
+        // Operational category determination (Mobile App aligned)
+        $hasVehicle = (bool) ($driver->has_vehicle || in_array($driver->service_mode, ['driver_with_vehicle', 'both']));
+        $driverCategory = $hasVehicle ? 'with_car' : 'no_car';
+        $categoryLabel = $hasVehicle ? 'Driver With Car (Owner-Driver)' : 'Driver Without Car (Chauffeur / Placement)';
+
+        // Map guarantor status: secondary compliance for vehicle placement, not initial onboarding blocker
+        $guarantorStatus = 'Not Required (Initial)';
         if ($driver->guarantors && $driver->guarantors->count() > 0) {
             $verifiedCount = $driver->guarantors->where('is_verified', true)->count();
-            if ($verifiedCount > 0) {
-                $guarantorStatus = 'Verified';
+            if ($verifiedCount >= 2) {
+                $guarantorStatus = 'Verified (Placement Cleared)';
+            } elseif ($verifiedCount > 0) {
+                $guarantorStatus = 'Partially Verified';
             } else {
-                $guarantorStatus = 'Pending SMS';
+                $guarantorStatus = 'Pending Verification';
             }
+        } elseif (!$hasVehicle) {
+            $guarantorStatus = 'Pending Placement Dossier';
+        } else {
+            $guarantorStatus = 'N/A (Owner-Driver)';
+        }
+
+        $vehicleData = null;
+        if ($driver->vehicle) {
+            $vehicleData = [
+                'make' => $driver->vehicle->make,
+                'model' => $driver->vehicle->model,
+                'year' => $driver->vehicle->year,
+                'plate_number' => $driver->vehicle->plate_number,
+                'color' => $driver->vehicle->color,
+                'vehicle_type' => $driver->vehicle->vehicle_type,
+                'is_armored' => (bool)$driver->vehicle->is_armored,
+                'verification_status' => $driver->vehicle->verification_status ?? 'pending',
+            ];
         }
 
         $subscription = $driver->user?->activeSubscription;
@@ -90,6 +132,12 @@ class AdminDriverController extends Controller
                 ? (str_starts_with($driver->user->avatar, 'http') ? $driver->user->avatar : Storage::disk('public')->url($driver->user->avatar))
                 : null,
             'status' => $status,
+            'driver_category' => $driverCategory,
+            'driver_category_label' => $categoryLabel,
+            'has_vehicle' => $hasVehicle,
+            'vehicle' => $vehicleData,
+            'years_of_experience' => $driver->years_of_experience,
+            'service_mode' => $driver->service_mode,
             'clearanceLevel' => $driver->clearanceLevel(),
             'is_pro' => $driver->isPro(),
             'subscription' => [
@@ -116,6 +164,7 @@ class AdminDriverController extends Controller
             },
             'guarantors',
             'documents',
+            'vehicle',
             'jobs' => function ($query) {
                 $query->orderBy('created_at', 'desc')->take(5);
             },
@@ -127,6 +176,12 @@ class AdminDriverController extends Controller
         $driverData = $driver->toArray();
         $subscription = $driver->user?->activeSubscription;
         $tier = $driver->resolvedSubscriptionTier();
+
+        $hasVehicle = (bool) ($driver->has_vehicle || in_array($driver->service_mode, ['driver_with_vehicle', 'both']));
+        $driverData['driver_category'] = $hasVehicle ? 'with_car' : 'no_car';
+        $driverData['driver_category_label'] = $hasVehicle ? 'Driver With Car (Owner-Driver)' : 'Driver Without Car (Chauffeur / Placement)';
+        $driverData['has_vehicle'] = $hasVehicle;
+        $driverData['vehicle'] = $driver->vehicle;
 
         $driverData['clearanceLevel'] = $driver->clearanceLevel();
         $driverData['is_pro'] = $driver->isPro();
@@ -288,25 +343,63 @@ class AdminDriverController extends Controller
     private function getVerificationsData(Request $request)
     {
         // Drivers are pending verification when is_verified = false and they have at least one document
-        $query = Driver::with(['user', 'documents', 'guarantors'])
+        $query = Driver::with(['user', 'documents', 'guarantors', 'vehicle'])
             ->where('is_verified', false)
             ->whereHas('documents'); // Only show drivers who have submitted at least one doc
+
+        // Category filter in verification queue
+        if ($request->has('category') && $request->category !== 'all') {
+            $category = $request->category;
+            if ($category === 'with_car') {
+                $query->where(function($q) {
+                    $q->where('has_vehicle', true)
+                      ->orWhereIn('service_mode', ['driver_with_vehicle', 'both']);
+                });
+            } elseif ($category === 'no_car') {
+                $query->where(function($q) {
+                    $q->where('has_vehicle', false)
+                      ->orWhereNull('has_vehicle')
+                      ->orWhere('service_mode', 'driver_only');
+                });
+            }
+        }
 
         $paginatedVerifications = $query->orderBy('created_at', 'desc')->paginate(10);
 
         // Cache stats separately with shorter TTL
-        $statsCacheKey = 'admin_verification_stats';
+        $statsCacheKey = 'admin_verification_stats_v2';
         $stats = $this->cacheService->rememberTags(['admin', 'stats'], $statsCacheKey, 30, function () {
             return [
                 'in_queue'           => Driver::where('is_verified', false)->whereHas('documents')->count(),
+                'in_queue_with_car'  => Driver::where('is_verified', false)->whereHas('documents')->where(function($q) {
+                    $q->where('has_vehicle', true)->orWhereIn('service_mode', ['driver_with_vehicle', 'both']);
+                })->count(),
+                'in_queue_no_car'    => Driver::where('is_verified', false)->whereHas('documents')->where(function($q) {
+                    $q->where('has_vehicle', false)->orWhereNull('has_vehicle')->orWhere('service_mode', 'driver_only');
+                })->count(),
                 'cleared_this_month' => Driver::where('is_verified', true)->whereMonth('updated_at', Carbon::now()->month)->count(),
                 'blacklisted'        => Driver::where('status', 'blacklisted')->count()
             ];
         });
 
         $paginatedVerifications->through(function ($driver) {
-            // 1. Build real documents list with actual storage URLs
+            $hasVehicle = (bool) ($driver->has_vehicle || in_array($driver->service_mode, ['driver_with_vehicle', 'both']));
+            $driverCategory = $hasVehicle ? 'with_car' : 'no_car';
+
+            // 1. Build real documents list with actual storage URLs and phase separation
             $docs = [];
+            $initialDocs = [];
+            $placementDocs = [];
+
+            // Documents required for initial Phase 1 quick onboarding
+            $phase1Types = ['drivers_license', 'identity_card', 'profile_photo', 'national_id', 'voters_card', 'passport'];
+            if ($hasVehicle) {
+                $phase1Types[] = 'vehicle_registration';
+                $phase1Types[] = 'proof_of_ownership';
+                $phase1Types[] = 'roadworthiness';
+                $phase1Types[] = 'vehicle_insurance';
+            }
+
             foreach ($driver->documents as $doc) {
                 $fileUrl = $doc->file_path
                     ? (str_starts_with($doc->file_path, 'http')
@@ -314,7 +407,7 @@ class AdminDriverController extends Controller
                         : \Storage::disk('public')->url($doc->file_path))
                     : null;
 
-                $docs[] = [
+                $docItem = [
                     'id'          => $doc->id,
                     'type'        => $doc->document_type,
                     'label'       => ucwords(str_replace('_', ' ', $doc->document_type)),
@@ -322,7 +415,15 @@ class AdminDriverController extends Controller
                     'url'         => $fileUrl,
                     'uploaded_at' => $doc->created_at?->format('Y-m-d'),
                     'rejection_reason' => $doc->rejection_reason,
+                    'is_phase1'   => in_array(strtolower($doc->document_type), $phase1Types),
                 ];
+
+                $docs[] = $docItem;
+                if ($docItem['is_phase1']) {
+                    $initialDocs[] = $docItem;
+                } else {
+                    $placementDocs[] = $docItem;
+                }
             }
 
             // 2. Ensure guarantor records exist for AI verification
@@ -376,6 +477,21 @@ class AdminDriverController extends Controller
                     : Storage::disk('public')->url($driver->user->avatar);
             }
 
+            // Vehicle info
+            $vehicleData = null;
+            if ($driver->vehicle) {
+                $vehicleData = [
+                    'make' => $driver->vehicle->make,
+                    'model' => $driver->vehicle->model,
+                    'year' => $driver->vehicle->year,
+                    'plate_number' => $driver->vehicle->plate_number,
+                    'color' => $driver->vehicle->color,
+                    'vehicle_type' => $driver->vehicle->vehicle_type,
+                    'is_armored' => (bool)$driver->vehicle->is_armored,
+                    'verification_status' => $driver->vehicle->verification_status ?? 'pending',
+                ];
+            }
+
             return [
                 'id'          => $driver->id,
                 'name'        => $driver->user?->name ?? 'Unknown',
@@ -391,12 +507,18 @@ class AdminDriverController extends Controller
                 'location'    => 'Nigeria',
                 'submitted'   => $driver->created_at->format('Y-m-d'),
                 'documents'   => $docs,
+                'initial_documents' => $initialDocs,
+                'placement_documents' => $placementDocs,
                 'guarantors'  => $guarantors,
-                'has_vehicle' => (bool) ($driver->has_vehicle ?? false),
-                'driver_status' => ($driver->has_vehicle ?? false) ? 'with_car' : 'no_car',
+                'has_vehicle' => $hasVehicle,
+                'driver_status' => $driverCategory,
+                'driver_category' => $driverCategory,
+                'driver_category_label' => $hasVehicle ? 'Driver With Car (Owner-Driver)' : 'Driver Without Car (Chauffeur / Placement)',
+                'vehicle'     => $vehicleData,
                 'notes'       => 'Awaiting admin review',
                 'guarantor_a_status' => $driver->guarantor_a_status,
                 'guarantor_b_status' => $driver->guarantor_b_status,
+                'placement_clearance_ready' => ($driver->guarantors->where('is_verified', true)->count() >= 2),
             ];
         });
 
@@ -446,6 +568,50 @@ class AdminDriverController extends Controller
         return response()->json([
             'status' => 'success',
             'message' => 'Driver approved'
+        ]);
+    }
+
+    /**
+     * Approve driver as Driver-Only (Driver for Hire / Professional Chauffeur)
+     * when their vehicle does not meet on-demand standards.
+     */
+    public function approveAsDriverOnly(Request $request, $id)
+    {
+        $driver = Driver::findOrFail($id);
+        $reason = $request->input('reason', 'Vehicle does not meet our on-demand car standard. Approved as Professional Driver for Hire.');
+
+        $driver->update([
+            'has_vehicle' => false,
+            'service_mode' => 'driver_only',
+            'is_verified' => true,
+            'status' => 'active',
+        ]);
+
+        if ($driver->vehicle) {
+            $driver->vehicle->update([
+                'verification_status' => 'rejected',
+                'rejection_reason' => $reason,
+            ]);
+        }
+
+        try {
+            if ($driver->user) {
+                $driver->user->notify(new \App\Notifications\GenericNotification(
+                    "Driver Profile Approved (Driver for Hire)",
+                    "Your driver profile is approved! Although your vehicle did not meet on-demand ride standards, you have been approved as a Professional Driver for Hire. You can now accept chauffeur and corporate driver placement jobs.",
+                    "system"
+                ));
+            }
+        } catch (\Exception $e) {
+            \Illuminate\Support\Facades\Log::error('Driver-only approval notification failed: ' . $e->getMessage());
+        }
+
+        $this->cacheService->forgetTags(['admin', 'verifications', 'stats', 'drivers']);
+
+        return response()->json([
+            'status' => 'success',
+            'message' => 'Driver approved as Professional Driver for Hire (Driver without Car).',
+            'driver' => $driver->fresh(['vehicle', 'user']),
         ]);
     }
 
@@ -573,21 +739,40 @@ class AdminDriverController extends Controller
             ]);
         }
 
-        // Notify user via Email and Database Notification
+        // Notify user via Email, Database Notification, and SMS safely
+        $dispatchedChannels = [];
         if ($driver->user) {
-            $driver->user->notify(new \App\Notifications\MissingDocumentsReminder($driver, $missing));
+            try {
+                $driver->user->notify(new \App\Notifications\MissingDocumentsReminder($driver, $missing));
+                $dispatchedChannels[] = 'in-app notification';
+            } catch (\Throwable $ne) {
+                \Log::warning("Driver mail/database reminder skipped or failed: " . $ne->getMessage());
+            }
 
-            // Also dispatch SMS
+            // Also dispatch SMS (failsafe if Termii is inactive / unconfigured)
             if ($driver->user->phone) {
-                $smsService = new \App\Services\NotificationService();
-                $missingNames = implode(', ', array_slice(array_column($missing, 'name'), 0, 2));
-                $smsService->send($driver->user->phone, "OgaDriver Notice: You have incomplete verification documents ({$missingNames}). Please upload them on your portal to complete approval.", 'sms');
+                try {
+                    $smsService = new \App\Services\NotificationService();
+                    $missingNames = implode(', ', array_slice(array_column($missing, 'name'), 0, 2));
+                    $sent = $smsService->send(
+                        $driver->user->phone, 
+                        "OgaDriver Notice: You have incomplete verification documents ({$missingNames}). Please upload them on your portal to complete approval.", 
+                        'sms'
+                    );
+                    if ($sent) {
+                        $dispatchedChannels[] = 'SMS';
+                    }
+                } catch (\Throwable $se) {
+                    \Log::warning("Driver SMS reminder skipped or failed: " . $se->getMessage());
+                }
             }
         }
 
+        $channelText = !empty($dispatchedChannels) ? implode(' and ', $dispatchedChannels) : 'system alert';
+
         return response()->json([
             'status' => 'success',
-            'message' => 'Missing documents reminder dispatched successfully to operative.',
+            'message' => "Missing documents reminder dispatched via {$channelText}.",
             'missing_documents' => $missing,
         ]);
     }

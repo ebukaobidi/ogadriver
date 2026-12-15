@@ -11,7 +11,7 @@ class AdminUserController extends Controller
 {
     public function index(Request $request)
     {
-        $query = User::with(['role', 'driver']);
+        $query = User::with(['role', 'driver.vehicle']);
 
         if ($request->has('search') && !empty($request->search)) {
             $search = $request->search;
@@ -54,6 +54,17 @@ class AdminUserController extends Controller
             });
         }
 
+        if ($request->has('driver_category') && $request->driver_category !== 'all') {
+            $cat = $request->driver_category;
+            $query->whereHas('driver', function($q) use ($cat) {
+                if ($cat === 'with_car') {
+                    $q->where('has_vehicle', true)->orWhereIn('service_mode', ['driver_with_vehicle', 'both']);
+                } elseif ($cat === 'no_car') {
+                    $q->where('has_vehicle', false)->orWhereNull('has_vehicle')->orWhere('service_mode', 'driver_only');
+                }
+            });
+        }
+
         if ($request->has('status') && $request->status !== 'all') {
             $status = $request->status;
             if ($status === 'active') {
@@ -80,6 +91,20 @@ class AdminUserController extends Controller
             
             $status = $user->is_active ? 'active' : 'suspended';
 
+            $driverCategory = null;
+            $driverCategoryLabel = null;
+            $hasVehicle = false;
+            $vehicleSummary = null;
+
+            if ($user->driver) {
+                $hasVehicle = (bool) ($user->driver->has_vehicle || in_array($user->driver->service_mode, ['driver_with_vehicle', 'both']));
+                $driverCategory = $hasVehicle ? 'with_car' : 'no_car';
+                $driverCategoryLabel = $hasVehicle ? 'With Car (Owner)' : 'No Car (Chauffeur)';
+                if ($user->driver->vehicle) {
+                    $vehicleSummary = trim(($user->driver->vehicle->make ?? '') . ' ' . ($user->driver->vehicle->model ?? '') . ' (' . ($user->driver->vehicle->plate_number ?? '') . ')');
+                }
+            }
+
             return [
                 'id' => $user->id,
                 'name' => $user->name,
@@ -87,6 +112,10 @@ class AdminUserController extends Controller
                 'phone' => $user->phone ?? 'N/A',
                 'role' => $roleSlug,
                 'status' => $status,
+                'driver_category' => $driverCategory,
+                'driver_category_label' => $driverCategoryLabel,
+                'has_vehicle' => $hasVehicle,
+                'vehicle_summary' => $vehicleSummary,
                 'joined' => $user->created_at ? $user->created_at->format('Y-m-d') : 'N/A',
                 'lastLogin' => $user->last_login_at ? $user->last_login_at->diffForHumans() : 'Never',
                 'completedContracts' => $user->driver ? $user->driver->total_jobs : 0,
@@ -104,7 +133,7 @@ class AdminUserController extends Controller
 
     public function show($id)
     {
-        $user = User::with(['role', 'driver.documents', 'driver.guarantors', 'hirer', 'wallet'])->findOrFail($id);
+        $user = User::with(['role', 'driver.documents', 'driver.guarantors', 'driver.vehicle', 'hirer', 'wallet'])->findOrFail($id);
 
         $roleSlug = $user->role ? $user->role->slug : 'user';
         $status = $user->is_active ? 'active' : 'suspended';
@@ -138,16 +167,21 @@ class AdminUserController extends Controller
         ];
 
         if ($user->driver) {
+            $hasVehicle = (bool) ($user->driver->has_vehicle || in_array($user->driver->service_mode, ['driver_with_vehicle', 'both']));
             $userData['driver'] = [
                 'id' => $user->driver->id,
                 'status' => $user->driver->status,
                 'is_verified' => $user->driver->is_verified,
-                'clearanceLevel' => $user->driver->is_verified ? 'Verified' : 'Pending', // Add logic here if Elite/Premium logic exists
+                'driver_category' => $hasVehicle ? 'with_car' : 'no_car',
+                'driver_category_label' => $hasVehicle ? 'Driver With Car (Owner-Driver)' : 'Driver Without Car (Chauffeur / Placement)',
+                'has_vehicle' => $hasVehicle,
+                'vehicle' => $user->driver->vehicle,
+                'clearanceLevel' => $user->driver->is_verified ? 'Verified' : 'Pending',
                 'rating' => $user->driver->rating ?? 0,
                 'total_jobs' => $user->driver->total_jobs ?? 0,
                 'documents' => $user->driver->documents,
                 'guarantors' => $user->driver->guarantors,
-                'guarantorStatus' => 'pending' // You can calculate actual overall guarantor status if needed
+                'guarantorStatus' => $hasVehicle ? 'N/A (Owner-Driver)' : ($user->driver->guarantors->where('is_verified', true)->count() >= 2 ? 'verified' : 'pending')
             ];
         }
 

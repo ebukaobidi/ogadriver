@@ -74,15 +74,17 @@ function AdminSidebar({ isOpen, setIsOpen }) {
       submenu: [
         { title: 'Directory Overview', path: '/admin/drivers/list' },
         { title: 'Pending Vetting', path: '/admin/drivers/verification' },
+        { title: 'Vehicle Inspections', path: '/admin/drivers/inspections' },
         { title: 'Driver Performance', path: '/admin/drivers/performance' },
         { title: 'Clearance Revoked', path: '/admin/drivers/blacklist' },
       ]
     },
     {
-      title: 'Matchmaking & Jobs',
+      title: 'Matchmaking & Rides',
       icon: <Briefcase size={20} />,
       section: 'matchmaking',
       submenu: [
+        { title: 'Ride Dispatch & Bookings', path: '/admin/rides' },
         { title: 'Active Contracts', path: '/admin/jobs/active' },
         { title: 'Match History', path: '/admin/jobs/completed' },
         { title: 'Disputes / SOS', path: '/admin/jobs/disputes' },

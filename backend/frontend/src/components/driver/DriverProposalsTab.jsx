@@ -391,7 +391,7 @@ export default function DriverProposalsTab({ proposals = [], driver }) {
                 <div className="flex justify-between items-start mb-2">
                   <div>
                     <h3 className="font-bold text-lg text-white">{contract.hirer_name || contract.client_name || 'Active Contract'}</h3>
-                    <p className="text-slate-400 text-sm">{contract.job_title || 'Executive Chauffeur'}</p>
+                    <p className="text-slate-400 text-sm">{contract.job_title || 'Executive Driver'}</p>
                   </div>
                   <span className="bg-emerald-500/20 text-emerald-400 px-3 py-1 rounded-full text-[10px] font-bold uppercase flex items-center gap-1">
                     <CheckCircle2 size={12} /> Active

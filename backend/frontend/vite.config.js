@@ -11,12 +11,23 @@ export default defineConfig({
       injectRegister: null,
       manifestFilename: 'manifest.json',
       workbox: {
-        navigateFallbackDenylist: [/^\/admin/, /^\/api/],
+        navigateFallbackDenylist: [
+          /^\/admin/,
+          /^\/api/,
+          /^\/sanctum/,
+          /^\/storage\/driver-documents/,
+          /^\/wallet/,
+          /^\/payments/,
+        ],
         cleanupOutdatedCaches: true,
         skipWaiting: true,
         clientsClaim: true,
-        // Force service worker update on every build
+        // Authoritative Phase 06 Workbox rules: sensitive routes are strictly NetworkOnly
         runtimeCaching: [
+          {
+            urlPattern: /^https?:\/\/.*\/(?:api|sanctum|admin|storage\/driver-documents|wallet|payments)/,
+            handler: 'NetworkOnly',
+          },
           {
             urlPattern: /\/api\/jobs\/.*\/complete/,
             handler: 'NetworkOnly',
@@ -60,9 +71,9 @@ export default defineConfig({
       manifest: {
         name: 'OgaDriver',
         short_name: 'OgaDriver',
-        description: 'Professional Driver Services',
-        theme_color: '#020617',
-        background_color: '#020617',
+        description: 'Go anywhere. Hire with confidence.',
+        theme_color: '#008751',
+        background_color: '#090d16',
         id: '/',
         start_url: '/',
         scope: '/',

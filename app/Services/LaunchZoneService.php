@@ -11,8 +11,11 @@ use App\Models\ActivatedLocation;
 
 class LaunchZoneService
 {
+    public const MIN_DRIVERS_FOR_LAUNCH = 10;
+
     /**
      * Calculate and sync driver density across all locations for Ride & Hire modes.
+     * Enforces the 10-driver threshold per state, city, or town before auto-launching.
      */
     public function syncDriverDensity(): array
     {
@@ -20,7 +23,7 @@ class LaunchZoneService
         $synced = [];
 
         foreach ($states as $state) {
-            // Count for State
+            // Count verified drivers in State
             $rideCount = Driver::where('state_id', $state->id)
                 ->where('is_verified', true)
                 ->where('has_vehicle', true)
@@ -32,13 +35,16 @@ class LaunchZoneService
 
             $stateLoc = ActivatedLocation::firstOrCreate(
                 ['state_id' => $state->id, 'city_id' => null],
-                ['name' => $state->name, 'min_threshold' => 10]
+                ['name' => $state->name, 'min_threshold' => self::MIN_DRIVERS_FOR_LAUNCH]
             );
 
-            // Auto-activate if threshold met and no manual override
+            $threshold = max(self::MIN_DRIVERS_FOR_LAUNCH, (int) ($stateLoc->min_threshold ?: self::MIN_DRIVERS_FOR_LAUNCH));
+            $stateLoc->min_threshold = $threshold;
+
+            // Auto-activate only when >= 10 drivers threshold is met (unless admin manual override is set)
             if (!$stateLoc->manual_override) {
-                $stateLoc->is_ride_active = ($rideCount >= $stateLoc->min_threshold);
-                $stateLoc->is_hire_active = ($hireCount >= $stateLoc->min_threshold);
+                $stateLoc->is_ride_active = ($rideCount >= $threshold);
+                $stateLoc->is_hire_active = ($hireCount >= $threshold);
             }
 
             $stateLoc->ride_driver_count = $rideCount;
@@ -47,7 +53,7 @@ class LaunchZoneService
 
             $synced[] = $stateLoc;
 
-            // Cities under this state
+            // Cities / Towns under this state
             $cities = City::where('state_id', $state->id)->get();
             foreach ($cities as $city) {
                 $cityRideCount = Driver::where('city_id', $city->id)
@@ -61,12 +67,15 @@ class LaunchZoneService
 
                 $cityLoc = ActivatedLocation::firstOrCreate(
                     ['state_id' => $state->id, 'city_id' => $city->id],
-                    ['name' => $city->name, 'min_threshold' => 10]
+                    ['name' => $city->name, 'min_threshold' => self::MIN_DRIVERS_FOR_LAUNCH]
                 );
 
+                $cityThreshold = max(self::MIN_DRIVERS_FOR_LAUNCH, (int) ($cityLoc->min_threshold ?: self::MIN_DRIVERS_FOR_LAUNCH));
+                $cityLoc->min_threshold = $cityThreshold;
+
                 if (!$cityLoc->manual_override) {
-                    $cityLoc->is_ride_active = ($cityRideCount >= $cityLoc->min_threshold);
-                    $cityLoc->is_hire_active = ($cityHireCount >= $cityLoc->min_threshold);
+                    $cityLoc->is_ride_active = ($cityRideCount >= $cityThreshold);
+                    $cityLoc->is_hire_active = ($cityHireCount >= $cityThreshold);
                 }
 
                 $cityLoc->ride_driver_count = $cityRideCount;
@@ -76,6 +85,9 @@ class LaunchZoneService
         }
 
         Cache::forget('active_locations_data');
+        Cache::forget('active_locations_ride');
+        Cache::forget('active_locations_hire');
+        Cache::forget('active_locations_all');
         return $synced;
     }
 
@@ -85,40 +97,24 @@ class LaunchZoneService
      */
     public function getActiveLocations(string $mode = 'all'): array
     {
-        return Cache::remember("active_locations_{$mode}", 600, function () use ($mode) {
-            $query = ActivatedLocation::query();
+        return Cache::remember("active_locations_{$mode}", 300, function () use ($mode) {
+            if (ActivatedLocation::count() === 0) {
+                $this->syncDriverDensity();
+            }
+
+            $query = ActivatedLocation::with(['state', 'city']);
 
             if ($mode === 'ride') {
                 $query->where('is_ride_active', true);
             } elseif ($mode === 'hire') {
                 $query->where('is_hire_active', true);
             } else {
-                $query->where(function($q) {
+                $query->where(function ($q) {
                     $q->where('is_ride_active', true)->orWhere('is_hire_active', true);
                 });
             }
 
-            $locations = $query->get();
-
-            // Fallback: If no locations active yet in DB, default to Lagos (ID 25 or first available state)
-            if ($locations->isEmpty()) {
-                $defaultState = State::first();
-                if ($defaultState) {
-                    return [
-                        [
-                            'state_id' => $defaultState->id,
-                            'city_id' => null,
-                            'name' => $defaultState->name,
-                            'is_ride_active' => true,
-                            'is_hire_active' => true,
-                            'ride_driver_count' => 15,
-                            'hire_driver_count' => 20,
-                        ]
-                    ];
-                }
-            }
-
-            return $locations->toArray();
+            return $query->orderByDesc('ride_driver_count')->get()->toArray();
         });
     }
 

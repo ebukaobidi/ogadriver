@@ -1,17 +1,28 @@
 import React, { useState, useEffect } from 'react';
-import { View, Platform } from 'react-native';
+import { Platform } from 'react-native';
 import * as SecureStore from 'expo-secure-store';
 import DriverNavigator from './DriverNavigator';
 import HirerNavigator from './HirerNavigator';
+import Constants from 'expo-constants';
+import { APP_VARIANT } from '../config/appVariant';
 
+const resolveVariant = () => {
+  const pkg = (Constants?.expoConfig?.android?.package || Constants?.manifest?.android?.package || '').toLowerCase();
+  if (pkg.includes('partner') || pkg.includes('driver')) return 'driver';
+  if (pkg.includes('hirer') || pkg.includes('ride')) return 'hirer';
+  return APP_VARIANT || process.env.EXPO_PUBLIC_APP_VARIANT || 'driver';
+};
 import { authService } from '../api/api';
 
 export default function HybridNavigator({ route }) {
-  const isHirerApp = process.env.EXPO_PUBLIC_APP_VARIANT === 'hirer';
+  const resolvedVariant = resolveVariant();
+  const isHirerApp = resolvedVariant === 'hirer';
+  const isDriverApp = resolvedVariant === 'driver';
   const defaultVariantMode = isHirerApp ? 'hirer' : 'driver';
 
   const [activeMode, setActiveMode] = useState(() => {
     if (isHirerApp) return 'hirer';
+    if (isDriverApp) return 'driver';
     if (Platform.OS === 'web') {
       return localStorage.getItem('active_user_mode') || defaultVariantMode;
     }
@@ -23,6 +34,10 @@ export default function HybridNavigator({ route }) {
     try {
       if (isHirerApp) {
         setActiveMode('hirer');
+        return;
+      }
+      if (isDriverApp) {
+        setActiveMode('driver');
         return;
       }
       let saved;
@@ -63,9 +78,9 @@ export default function HybridNavigator({ route }) {
     }
   };
 
-  if (activeMode === 'driver') {
-    return <DriverNavigator route={{ params: { onLogout, onSwitchMode: handleSwitchMode } }} />;
+  if (isHirerApp || activeMode === 'hirer') {
+    return <HirerNavigator route={{ params: { onLogout, onSwitchMode: handleSwitchMode } }} />;
   }
 
-  return <HirerNavigator route={{ params: { onLogout, onSwitchMode: handleSwitchMode } }} />;
+  return <DriverNavigator route={{ params: { onLogout, onSwitchMode: handleSwitchMode } }} />;
 }

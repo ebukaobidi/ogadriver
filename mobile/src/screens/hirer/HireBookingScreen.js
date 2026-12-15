@@ -6,6 +6,7 @@ import {
   TouchableOpacity,
   ScrollView,
   KeyboardAvoidingView,
+  Keyboard,
   Platform,
   Alert,
   Modal,
@@ -17,8 +18,9 @@ import {
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
-import { bookingService } from '../../api/api';
+import api, { bookingService, extractArray } from '../../api/api';
 import { useTheme } from '../../context/ThemeContext';
+import { useCountry } from '../../context/CountryContext';
 import loyaltyService from '../../services/loyaltyService';
 import { isGoogleMapsConfigured } from '../../utils/maps';
 import * as Location from 'expo-location';
@@ -126,14 +128,25 @@ export default function HireBookingScreen({ navigation }) {
   const [hireOfferPrice, setHireOfferPrice] = useState(20000);
   const [hirePaymentMethod, setHirePaymentMethod] = useState('Cash');
 
-  // OgaPoints Rewards & Discount for Driver Hire
-  const [userPoints, setUserPoints] = useState(1250);
+  // Dynamic Country & Currency
+  const { country, formatAmount } = useCountry();
+  const currencySymbol = country?.symbol || '₦';
+  const currencyCode = country?.currency || 'NGN';
+
+  // OgaPoints Loyalty (0% Commission Model: Drivers receive 100% of hire fee, hirers earn points)
+  const [userPoints, setUserPoints] = useState(0);
   const [usePointsDiscount, setUsePointsDiscount] = useState(false);
   const pointsDiscountValue = 2000; // ₦2,000 discount per 2,000 pts
-  const pointsToEarn = 200; // +200 pts bonus for chauffeur hire
+  const [showMarketButton, setShowMarketButton] = useState(true);
+  const pointsToEarn = Math.max(50, Math.round(hireOfferPrice / 150));
 
   useEffect(() => {
     loyaltyService.getPoints().then(setUserPoints).catch(() => {});
+    api.get('/app-config').then(res => {
+      if (res.data?.data && res.data.data.enable_hire_marketplace !== undefined) {
+        setShowMarketButton(Boolean(res.data.data.enable_hire_marketplace));
+      }
+    }).catch(() => {});
   }, []);
 
   // Intermediate stops / itinerary (Stop & Continue)
@@ -141,10 +154,10 @@ export default function HireBookingScreen({ navigation }) {
   const [showTripSummaryModal, setShowTripSummaryModal] = useState(false);
   const [pickupCoord, setPickupCoord] = useState({ latitude: 9.1066, longitude: 7.4111 });
 
-  // Add stop for multi-destination chauffeur hire
+  // Add stop for multi-destination driver hire
   const addStop = () => {
     if (stops.length >= 4) {
-      Alert.alert('Maximum Stops', 'You can add up to 4 itinerary stops for your chauffeur booking.');
+      Alert.alert('Maximum Stops', 'You can add up to 4 itinerary stops for your driver booking.');
       return;
     }
     const newStopId = String(Date.now());
@@ -173,16 +186,37 @@ export default function HireBookingScreen({ navigation }) {
   const mapRef = React.useRef(null);
   const [nearbyDrivers, setNearbyDrivers] = useState([]);
 
-  // Fetch nearby active chauffeurs with OgaDriver branded vehicles
+  // Fetch live verified chauffeurs around user coordinates (Strictly real data)
   React.useEffect(() => {
-    const lat = userLocation?.latitude || pickupCoord.latitude || 9.0765;
-    const lng = userLocation?.longitude || pickupCoord.longitude || 7.4753;
-    setNearbyDrivers([
-      { id: 'hd1', name: 'Alhaji Musa (Executive)', latitude: lat + 0.0031, longitude: lng + 0.0025, vehicle: 'Toyota Prado', badge: 'VIP' },
-      { id: 'hd2', name: 'Godwin E. (Chauffeur)', latitude: lat - 0.0029, longitude: lng + 0.0038, vehicle: 'Mercedes E-Class', badge: 'PRO' },
-      { id: 'hd3', name: 'Kunle A. (Corporate)', latitude: lat + 0.0022, longitude: lng - 0.0031, vehicle: 'Lexus RX 350', badge: '5★' },
-      { id: 'hd4', name: 'Sunday O. (Security Driver)', latitude: lat - 0.0035, longitude: lng - 0.0024, vehicle: 'Hilux Escort', badge: 'VIP' },
-    ]);
+    let isMounted = true;
+    const fetchChauffeurs = async () => {
+      const lat = userLocation?.latitude || pickupCoord?.latitude;
+      const lng = userLocation?.longitude || pickupCoord?.longitude;
+      if (!lat || !lng) return;
+      try {
+        const res = await api.get('/marketplace/drivers', {
+          params: { for_hire: 1, latitude: lat, longitude: lng, radius_km: 50 }
+        });
+        const list = extractArray(res);
+        if (isMounted) {
+          const valid = list
+            .filter(d => (d.current_latitude || d.latitude) && (d.current_longitude || d.longitude))
+            .map(d => ({
+              id: d.id,
+              name: d.user?.name || d.name || 'Professional Chauffeur',
+              latitude: Number(d.current_latitude || d.latitude),
+              longitude: Number(d.current_longitude || d.longitude),
+              vehicle: d.vehicle_make ? `${d.vehicle_make} ${d.vehicle_model || ''}` : (d.vehicle_type || 'Chauffeur Vehicle'),
+              badge: d.is_verified ? 'VIP' : 'PRO'
+            }));
+          setNearbyDrivers(valid);
+        }
+      } catch (e) {
+        if (isMounted) setNearbyDrivers([]);
+      }
+    };
+    fetchChauffeurs();
+    return () => { isMounted = false; };
   }, [userLocation, pickupCoord]);
 
   // Request & Fetch real GPS location on mount
@@ -289,7 +323,7 @@ export default function HireBookingScreen({ navigation }) {
   const vehicleOptions = [
     { id: 'Economy', name: 'Economy', mult: 1, icon: 'car-outline', desc: 'Standard 4-seater' },
     { id: 'Comfort', name: 'Comfort', mult: 1.5, icon: 'car-sport-outline', desc: 'Air-conditioned Sedan' },
-    { id: 'Executive', name: 'VIP Luxury', mult: 4.0, icon: 'diamond', desc: 'Executive Chauffeur Fleet' },
+    { id: 'Executive', name: 'VIP Luxury', mult: 4.0, icon: 'diamond', desc: 'Executive Driver Fleet' },
   ];
 
   // Calculate pricing dynamically
@@ -367,6 +401,18 @@ export default function HireBookingScreen({ navigation }) {
 
   // Default to middle (halfway) on load so Map floats at top and slide starts below it
   const [sheetState, setSheetState] = useState('middle');
+  // Auto-expand sheet when keyboard opens so inputs and suggestions are never covered
+  useEffect(() => {
+    const showSub = Keyboard.addListener(
+      Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow',
+      () => {
+        snapSheetTo('expanded');
+      }
+    );
+    return () => {
+      showSub.remove();
+    };
+  }, []);
   const sheetHeightAnim = React.useRef(new Animated.Value(SNAP_MIDDLE)).current;
   const currentHeightRef = React.useRef(SNAP_MIDDLE);
 
@@ -491,11 +537,44 @@ export default function HireBookingScreen({ navigation }) {
     }
   };
 
-  const handleRequestHire = () => {
+  const [checkingLaunchZone, setCheckingLaunchZone] = useState(false);
+
+  const handleRequestHire = async () => {
     if (!pickup) {
       Alert.alert('Missing Location', 'Please specify where the driver should report / meet you.');
       return;
     }
+
+    try {
+      setCheckingLaunchZone(true);
+      const addressParts = (pickup || '').split(',').map(s => s.trim()).filter(Boolean);
+      const possibleCity = addressParts.length > 1 ? addressParts[addressParts.length - 2] : addressParts[0];
+      const possibleState = addressParts.length > 0 ? addressParts[addressParts.length - 1] : '';
+
+      const checkRes = await api.post('/launch-zone/check', {
+        city: possibleCity,
+        state: possibleState,
+        location: pickup,
+        mode: 'hire',
+      }).catch(() => null);
+
+      if (checkRes?.data && checkRes.data.allowed === false) {
+        const threshold = checkRes.data.threshold || 10;
+        const currentCount = checkRes.data.hire_driver_count || 0;
+        const locationName = possibleCity || possibleState || 'this area';
+        Alert.alert(
+          'Onboarding in Progress',
+          'OgaDriver requires at least ' + threshold + ' verified professional drivers before launching hire services in ' + locationName + ' to guarantee vetted quality (Currently ' + currentCount + '/' + threshold + ' drivers registered).\n\nWe are vetting new drivers daily.',
+          [{ text: 'Got It' }]
+        );
+        return;
+      }
+    } catch (e) {
+      console.log('Launch zone check error:', e);
+    } finally {
+      setCheckingLaunchZone(false);
+    }
+
     // Show Trip Summary before dispatching
     setShowTripSummaryModal(true);
   };
@@ -503,7 +582,7 @@ export default function HireBookingScreen({ navigation }) {
   const dispatchHireConfirmed = async () => {
     setShowTripSummaryModal(false);
     try {
-      const finalFare = usePointsDiscount ? Math.max(2000, hireOfferPrice - pointsDiscountValue) : hireOfferPrice;
+      const finalFare = hireOfferPrice; // 0% Commission: Driver receives 100% of hire contract
 
       const stopAddresses = stops.map((s) => s.address).filter(Boolean);
       const combinedNotes = [
@@ -517,6 +596,7 @@ export default function HireBookingScreen({ navigation }) {
 
       await bookingService.createBooking({
         booking_mode: 'open_ride',
+        currency: currencyCode,
         pickup_location: pickup || 'Pickup Point',
         dropoff_location: 'City Service / Dedicated Chauffeur',
         pickup_latitude: pickupCoord.latitude,
@@ -531,22 +611,16 @@ export default function HireBookingScreen({ navigation }) {
         scheduled_at: scheduleType === 'Now' ? null : hireStartDate.toISOString(),
       });
 
-      if (usePointsDiscount) {
-        await loyaltyService.redeemPoints(pointsDiscountValue, `Redeemed for ₦2,000 off Driver Hire`);
-        setUserPoints((prev) => Math.max(0, prev - pointsDiscountValue));
-        setUsePointsDiscount(false);
-      }
-      await loyaltyService.earnPoints(pointsToEarn, `Driver Hire cashback (+${pointsToEarn} pts)`);
-      setUserPoints((prev) => prev + pointsToEarn);
+// 0% Commission: 100% of hire fee to driver, platform funded by driver subscriptions
 
       Alert.alert(
         'Hire Request Dispatched!',
-        `Your driver hire request has been broadcasted!${usePointsDiscount ? ' ₦2,000 points discount was applied!' : ''}\nYou earned +${pointsToEarn} OgaPoints on this booking!`
+        `Your driver hire request has been sent to verified drivers in your city!`
       );
     } catch (err) {
       console.log('Hire request error:', err);
-      const errorMsg = err.response?.data?.message || 'Searching for available vetted drivers in your state.';
-      Alert.alert('Hire Request Broadcasted', errorMsg);
+      const errorMsg = err.response?.data?.message || 'Could not send your hire request. Please check your connection and try again.';
+      Alert.alert('Hire Request Failed', errorMsg);
     }
   };
 
@@ -610,18 +684,22 @@ export default function HireBookingScreen({ navigation }) {
           zIndex: 40,
         }}
       >
-        <TouchableOpacity
-          onPress={() => navigation.navigate('NaijaHirerHome')}
-          style={{
-            backgroundColor: isDark ? 'rgba(18,25,39,0.92)' : 'rgba(255,255,255,0.95)',
-            borderColor: isDark ? '#1e293b' : '#e2e8f0',
-          }}
-          className="px-3.5 h-11 rounded-2xl border items-center justify-center flex-row shadow-lg shadow-black/10"
-          activeOpacity={0.7}
-        >
-          <Ionicons name="storefront-outline" size={16} color="#10b981" style={{ marginRight: 4 }} />
-          <Text className="text-emerald-500 font-semibold text-xs">Market</Text>
-        </TouchableOpacity>
+        {showMarketButton && (
+          <TouchableOpacity
+            onPress={() => {
+              navigation.navigate('SearchDrivers');
+            }}
+            style={{
+              backgroundColor: isDark ? 'rgba(18,25,39,0.92)' : 'rgba(255,255,255,0.95)',
+              borderColor: isDark ? '#1e293b' : '#e2e8f0',
+            }}
+            className="px-3.5 h-11 rounded-2xl border items-center justify-center flex-row shadow-lg shadow-black/10"
+            activeOpacity={0.7}
+          >
+            <Ionicons name="storefront-outline" size={16} color="#10b981" style={{ marginRight: 4 }} />
+            <Text className="text-emerald-500 font-semibold text-xs">Market</Text>
+          </TouchableOpacity>
+        )}
       </View>
 
       {/* FULL-SCREEN BOLT BACKGROUND MAP CANVAS (80%+ Screen View) */}
@@ -629,6 +707,7 @@ export default function HireBookingScreen({ navigation }) {
         {Platform.OS !== 'web' && MapView && isGoogleMapsConfigured() ? (
           <MapView
             ref={mapRef}
+            provider={PROVIDER_GOOGLE}
             style={{ width: '100%', height: '100%' }}
             initialRegion={userLocation ? {
               latitude: userLocation.latitude,
@@ -643,7 +722,7 @@ export default function HireBookingScreen({ navigation }) {
             {pickup && <Marker coordinate={pickupCoord} pinColor="#008751" title="Pickup / Reporting Point" />}
             {dropoff && dropoffCoord && <Marker coordinate={dropoffCoord} pinColor="#ea4335" title="Destination" />}
 
-            {/* Nearby Active Chauffeurs with Branded Car Markers */}
+            {/* Nearby Verified Drivers with Branded Car Markers */}
             {nearbyDrivers.map((d) => (
               <Marker
                 key={d.id}
@@ -711,7 +790,7 @@ export default function HireBookingScreen({ navigation }) {
             if (navigation?.canGoBack && navigation.canGoBack()) {
               navigation.goBack();
             } else {
-              navigation.navigate('RideBooking');
+              navigation.navigate('Ride', { screen: 'RideBooking' });
             }
           }}
           activeOpacity={0.8}
@@ -844,6 +923,7 @@ export default function HireBookingScreen({ navigation }) {
                   }}
                   onFocus={() => {
                     setActiveInput('pickup');
+                    snapSheetTo('expanded');
                   }}
                   onSubmitEditing={() => {
                     if (searchResults.length > 0 && searchResults[0].lat) {
@@ -896,6 +976,7 @@ export default function HireBookingScreen({ navigation }) {
                   }}
                   onFocus={() => {
                     setActiveInput('dropoff');
+                    snapSheetTo('expanded');
                   }}
                   onSubmitEditing={() => {
                     if (searchResults.length > 0 && searchResults[0].lat) {
@@ -981,10 +1062,12 @@ export default function HireBookingScreen({ navigation }) {
             {/* EXPANDED / MIDDLE SCROLLABLE HIRE FORM */}
             <ScrollView
             className="flex-1 px-4 pt-1"
-            contentContainerStyle={{ paddingBottom: 110 }}
+            contentContainerStyle={{ paddingBottom: 160 }}
             bounces={true}
             showsVerticalScrollIndicator={false}
             keyboardShouldPersistTaps="handled"
+            keyboardDismissMode="on-drag"
+            automaticallyAdjustKeyboardInsets={true}
           >
 
             {/* HIRE TYPE: DRIVER ONLY vs DRIVER + CAR */}
@@ -1080,7 +1163,7 @@ export default function HireBookingScreen({ navigation }) {
             {hireType === 'Driver + car' && (
               <View className="mb-6">
                 <View className="flex-row items-center justify-between mb-2.5 px-1">
-                  <Text style={{ color: isDark ? '#ffffff' : '#0f172a' }} className="font-normal text-sm tracking-tight">
+                  <Text style={{ color: isDark ? '#ffffff' : '#0f172a' , letterSpacing: -0.35 }} className="font-normal text-sm">
                     Choose a Vehicle
                   </Text>
                   <Text style={{ color: isDark ? '#94a3b8' : '#64748b' }} className="text-xs">
@@ -1130,9 +1213,8 @@ export default function HireBookingScreen({ navigation }) {
                         {/* Centered Label */}
                         <Text
                           style={{
-                            color: isSelected ? '#10b981' : isDark ? '#ffffff' : '#0f172a',
-                          }}
-                          className="font-normal text-center text-xs tracking-tight"
+                            color: isSelected ? '#10b981' : isDark ? '#ffffff' : '#0f172a', letterSpacing: -0.3 }}
+                          className="font-normal text-center text-xs"
                           numberOfLines={1}
                         >
                           {v.name}
@@ -1153,7 +1235,7 @@ export default function HireBookingScreen({ navigation }) {
 
             {/* ENGAGEMENT DURATION SELECTOR */}
             <View className="mb-6">
-              <Text style={{ color: isDark ? '#ffffff' : '#0f172a' }} className="font-normal text-sm tracking-tight mb-2.5 px-1">
+              <Text style={{ color: isDark ? '#ffffff' : '#0f172a' , letterSpacing: -0.35 }} className="font-normal text-sm mb-2.5 px-1">
                 Engagement
               </Text>
               <View className="flex-row space-x-2">
@@ -1388,7 +1470,7 @@ export default function HireBookingScreen({ navigation }) {
 
             {/* SPECIAL INSTRUCTIONS / NOTES */}
             <View className="mb-6">
-              <Text style={{ color: isDark ? '#ffffff' : '#0f172a' }} className="font-normal text-sm tracking-tight mb-2 px-1">
+              <Text style={{ color: isDark ? '#ffffff' : '#0f172a' , letterSpacing: -0.35 }} className="font-normal text-sm mb-2 px-1">
                 Instructions / Preferences
               </Text>
               <View
@@ -1413,45 +1495,50 @@ export default function HireBookingScreen({ navigation }) {
             {/* SUGGESTED PRICE & COUNTER-OFFER BIDDING CARD */}
             <View
               style={{
-                backgroundColor: isDark ? '#121927' : '#052e16',
-                borderColor: isDark ? '#1e293b' : '#0a5c25',
+                backgroundColor: isDark ? '#121927' : '#f0fdf4',
+                borderColor: isDark ? '#1e293b' : '#bbf7d0',
               }}
               className="rounded-3xl p-5 mb-6 border shadow-xl"
             >
               <View className="flex-row justify-between items-center mb-3">
                 <View className="flex-row items-center">
-                  <Ionicons name="sparkles" size={16} color="#34d399" />
-                  <Text className="text-emerald-300 text-xs font-bold uppercase tracking-wider ml-1.5">
+                  <Ionicons name="sparkles" size={16} color={isDark ? '#34d399' : '#059669'} />
+                  <Text style={{ color: isDark ? '#6ee7b7' : '#047857' , letterSpacing: 0.6 }} className="text-xs font-bold uppercase ml-1.5">
                     Suggested Package Fare
                   </Text>
                 </View>
-                <Text className="text-emerald-300 font-bold text-sm">
+                <Text style={{ color: isDark ? '#6ee7b7' : '#047857' }} className="font-bold text-sm">
                   ₦{hireSuggestedPrice.toLocaleString()}
                 </Text>
               </View>
 
-              <Text className="text-white text-xs font-medium mb-2 text-center opacity-80">
+              <Text style={{ color: isDark ? '#94a3b8' : '#475569' }} className="text-xs font-medium mb-2 text-center">
                 You offer: Set your budget
               </Text>
 
               {/* Offer Stepper */}
-              <View className="flex-row justify-between items-center my-1 bg-black/20 p-2 rounded-2xl">
+              <View 
+                style={{ backgroundColor: isDark ? 'rgba(0,0,0,0.25)' : '#e2e8f0' }}
+                className="flex-row justify-between items-center my-1 p-2 rounded-2xl"
+              >
                 <TouchableOpacity
                   onPress={() => adjustPrice(-1000)}
-                  className="w-12 h-12 bg-white/10 active:bg-white/20 rounded-xl items-center justify-center border border-white/15"
+                  style={{ backgroundColor: isDark ? 'rgba(255,255,255,0.1)' : '#ffffff', borderColor: isDark ? 'rgba(255,255,255,0.15)' : '#cbd5e1' }}
+                  className="w-12 h-12 rounded-xl items-center justify-center border"
                 >
-                  <Ionicons name="remove" size={24} color="#ffffff" />
+                  <Ionicons name="remove" size={24} color={isDark ? '#ffffff' : '#0f172a'} />
                 </TouchableOpacity>
 
-                <Text className="text-white font-black text-3xl tracking-tight">
-                  ₦{(usePointsDiscount ? Math.max(2000, hireOfferPrice - pointsDiscountValue) : hireOfferPrice).toLocaleString()}
+                <Text style={{ color: isDark ? '#ffffff' : '#0f172a' , letterSpacing: -0.75 }} className="font-black text-3xl" numberOfLines={1} adjustsFontSizeToFit>
+                  {currencySymbol}{hireOfferPrice.toLocaleString()}
                 </Text>
 
                 <TouchableOpacity
                   onPress={() => adjustPrice(1000)}
-                  className="w-12 h-12 bg-white/10 active:bg-white/20 rounded-xl items-center justify-center border border-white/15"
+                  style={{ backgroundColor: isDark ? 'rgba(255,255,255,0.1)' : '#ffffff', borderColor: isDark ? 'rgba(255,255,255,0.15)' : '#cbd5e1' }}
+                  className="w-12 h-12 rounded-xl items-center justify-center border"
                 >
-                  <Ionicons name="add" size={24} color="#ffffff" />
+                  <Ionicons name="add" size={24} color={isDark ? '#ffffff' : '#0f172a'} />
                 </TouchableOpacity>
               </View>
 
@@ -1464,52 +1551,31 @@ export default function HireBookingScreen({ navigation }) {
                 </View>
               ) : null}
 
-              {/* OgaPoints Rewards & Redemption Toggle for Hire */}
+              {/* OGAPOINTS LOYALTY PERK BANNER (0% COMMISSION SAFE) */}
               <View className="mt-3 pt-3 border-t border-emerald-500/20 flex-row items-center justify-between">
-                <View className="flex-1 mr-2">
-                  <View className="flex-row items-center">
-                    <Ionicons name="sparkles" size={14} color="#34d399" style={{ marginRight: 4 }} />
-                    <Text className="text-emerald-300 font-normal text-xs">
-                      Redeem 2,000 pts (Save ₦2,000)
+                <View className="flex-row items-center flex-1 mr-2">
+                  <View className="w-8 h-8 rounded-full bg-emerald-500/10 items-center justify-center mr-2.5 border border-emerald-500/20">
+                    <Ionicons name="sparkles" size={16} color="#10b981" />
+                  </View>
+                  <View className="flex-1">
+                    <Text className="text-emerald-400 font-bold text-xs">
+                      Earn +{pointsToEarn} OgaPoints on this contract
+                    </Text>
+                    <Text className="text-slate-400 text-[10px] mt-0.5">
+                      Balance: {userPoints.toLocaleString()} pts • 100% of hire contract goes to driver
                     </Text>
                   </View>
-                  <Text className="text-white text-[10px] mt-0.5 font-normal">
-                    Balance: {userPoints.toLocaleString()} pts • Earn +{pointsToEarn} pts on this hire
-                  </Text>
                 </View>
-
-                <TouchableOpacity
-                  onPress={() => {
-                    if (!usePointsDiscount && userPoints < pointsDiscountValue) {
-                      Alert.alert(
-                        'Points Balance',
-                        `You have ${userPoints.toLocaleString()} points. You need at least 2,000 points to redeem a ₦2,000 hire discount.`
-                      );
-                      return;
-                    }
-                    setUsePointsDiscount(!usePointsDiscount);
-                  }}
-                  style={{
-                    backgroundColor: usePointsDiscount ? '#10b981' : 'rgba(255,255,255,0.15)',
-                    borderColor: usePointsDiscount ? '#34d399' : 'rgba(255,255,255,0.25)',
-                  }}
-                  className="px-3 py-1.5 rounded-xl border items-center justify-center"
-                >
-                  <Text className="text-white font-normal text-xs">
-                    {usePointsDiscount ? 'Applied ✓' : 'Use Points'}
-                  </Text>
-                </TouchableOpacity>
+                <View className="bg-emerald-500/10 border border-emerald-500/30 px-2.5 py-1 rounded-full">
+                  <Text className="text-emerald-400 font-bold text-[10px]">0% Commission</Text>
+                </View>
               </View>
-
-              <Text className="text-white text-[11px] text-center mt-3 font-normal">
-                Verified drivers in your area can accept this package or submit counter proposals.
-              </Text>
             </View>
 
             {/* PAYMENT METHOD SELECTION */}
             <View className="mb-6">
               <View className="flex-row items-center justify-between mb-2.5 px-1">
-                <Text style={{ color: isDark ? '#ffffff' : '#0f172a' }} className="font-normal text-sm tracking-tight">
+                <Text style={{ color: isDark ? '#ffffff' : '#0f172a' , letterSpacing: -0.35 }} className="font-normal text-sm">
                   Payment Method
                 </Text>
                 <TouchableOpacity
@@ -1569,7 +1635,7 @@ export default function HireBookingScreen({ navigation }) {
               className="w-full py-4 rounded-2xl bg-emerald-500 active:bg-emerald-600 items-center justify-center shadow-xl shadow-emerald-500/25 flex-row mb-6"
             >
               <Ionicons name="send" size={18} color="#ffffff" style={{ marginRight: 8 }} />
-              <Text className="text-white font-normal text-base uppercase tracking-wider">
+              <Text style={{ letterSpacing: 0.8 }} className="text-white font-normal text-base uppercase">
                 Request Driver Hire
               </Text>
             </TouchableOpacity>
@@ -1597,7 +1663,7 @@ export default function HireBookingScreen({ navigation }) {
             <View className="flex-row items-center justify-between mb-4">
               <View className="flex-row items-center">
                 <Ionicons name="document-text-outline" size={22} color="#10b981" style={{ marginRight: 8 }} />
-                <Text style={{ color: isDark ? '#ffffff' : '#0f172a' }} className="text-lg font-normal tracking-tight">
+                <Text style={{ color: isDark ? '#ffffff' : '#0f172a' , letterSpacing: -0.45 }} className="text-lg font-normal">
                   Chauffeur Hire Trip Summary
                 </Text>
               </View>
@@ -1743,7 +1809,7 @@ export default function HireBookingScreen({ navigation }) {
               className="w-full py-4 rounded-2xl bg-emerald-500 active:bg-emerald-600 items-center justify-center shadow-xl shadow-emerald-500/25 flex-row"
             >
               <Ionicons name="checkmark-circle" size={20} color="#ffffff" style={{ marginRight: 8 }} />
-              <Text className="text-white font-normal text-sm uppercase tracking-wider">
+              <Text style={{ letterSpacing: 0.7 }} className="text-white font-normal text-sm uppercase">
                 Confirm & Request Chauffeur Hire
               </Text>
             </TouchableOpacity>
@@ -1769,7 +1835,7 @@ export default function HireBookingScreen({ navigation }) {
             className="rounded-3xl p-6 border shadow-2xl"
           >
             <View className="flex-row items-center justify-between mb-4">
-              <Text style={{ color: isDark ? '#ffffff' : '#0f172a' }} className="text-lg font-black tracking-tight">
+              <Text style={{ color: isDark ? '#ffffff' : '#0f172a' , letterSpacing: -0.45 }} className="text-lg font-black">
                 Flexible Hire Start Date
               </Text>
               <TouchableOpacity onPress={() => setShowDatePickerModal(false)}>

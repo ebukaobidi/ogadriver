@@ -1,8 +1,11 @@
 import React, { useState } from 'react';
-import { View, Text, TextInput, TouchableOpacity, ScrollView, Alert, Modal, FlatList, Switch, Platform } from 'react-native';
+import { View, Text, TextInput, TouchableOpacity, ScrollView, Alert, Modal, FlatList, Switch, Platform, KeyboardAvoidingView } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useTheme } from '../../context/ThemeContext';
+import OnboardingHeader from '../../components/OnboardingHeader';
+import ServicePreferenceSelector from '../../components/ServicePreferenceSelector';
+import { updateServicePreference } from '../../services/eligibilityService';
 import { 
   FLEET_TYPES_LIST, 
   DRIVER_OPERATIONAL_MODES, 
@@ -17,9 +20,27 @@ import {
 
 export default function DriverStatusScreen({ route, navigation }) {
   const insets = useSafeAreaInsets();
-  const { isDark } = useTheme();
+  // Onboarding is intentionally ALWAYS light — calm and consistent across all
+  // three steps regardless of the app's theme setting.
+  const isDark = false;
   const registeredUser = route.params?.registeredUser || {};
   const [driverStatus, setDriverStatus] = useState('no_car'); // 'with_car' | 'no_car'
+  const [serviceCategory, setServiceCategory] = useState('professional_hire'); // 'professional_hire' | 'ride' | 'dual_service'
+  const [savingPreference, setSavingPreference] = useState(false);
+
+  const handleSelectServiceCategory = async (category) => {
+    setServiceCategory(category);
+    const driverId = registeredUser?.driver?.id || registeredUser?.driver_id;
+    if (!driverId) return;
+    setSavingPreference(true);
+    try {
+      await updateServicePreference(driverId, category);
+    } catch (e) {
+      Alert.alert('Save Pending', 'Your pathway choice is selected and will sync when you continue.');
+    } finally {
+      setSavingPreference(false);
+    }
+  };
   
   // Text inputs
   const [licenseNumber, setLicenseNumber] = useState('');
@@ -153,40 +174,23 @@ export default function DriverStatusScreen({ route, navigation }) {
         isArmored, 
         ownershipType 
       } : null,
-      workPreferences
+      workPreferences,
+      onLogin: route?.params?.onLogin
     });
   };
 
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: themeStyles.screenBg }}>
-      <ScrollView className="flex-1 px-5 pt-6 pb-12" showsVerticalScrollIndicator={false}>
-        {/* Header Navigation */}
-        <View className="flex-row items-center mb-4">
-          <View>
-            <Text style={{ color: themeStyles.titleText }} className="font-normal text-xl">
-              Vehicle & Work Profile
-            </Text>
-          </View>
-        </View>
-
-        {/* Progress Pill */}
-        <View 
-          style={{ backgroundColor: themeStyles.cardBg, borderColor: themeStyles.cardBorder, borderWidth: 1 }}
-          className="rounded-2xl p-3 mb-5 flex-row items-center justify-between shadow-sm"
-        >
-          <View className="flex-row items-center">
-            <View 
-              style={{ backgroundColor: themeStyles.brandGreen }}
-              className="w-7 h-7 rounded-full items-center justify-center mr-3"
-            >
-              <Text className="text-slate-950 font-normal text-xs">2</Text>
-            </View>
-            <Text style={{ color: themeStyles.primaryText }} className="font-normal text-xs">
-              Step 2 of 3: Operational Status
-            </Text>
-          </View>
-          <Text style={{ color: themeStyles.brandGreen }} className="font-mono text-xs font-normal">66%</Text>
-        </View>
+      <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+      <ScrollView className="flex-1 pb-12" showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
+        {/* Aligned onboarding header: back + step progress */}
+        <OnboardingHeader
+          step={2}
+          title="Vehicle & work profile"
+          subtitle="Tell partners how you drive"
+          onBack={() => navigation.goBack()}
+        />
+        <View className="px-5 pt-2">
 
         {/* 1. CAR MODE / OPERATIONAL STATUS (LIST PRESENTATION) */}
         <Text style={{ color: themeStyles.primaryText }} className="font-normal text-xs uppercase mb-2">
@@ -272,6 +276,15 @@ export default function DriverStatusScreen({ route, navigation }) {
               </TouchableOpacity>
             );
           })}
+
+          <View className="mt-4 mb-4">
+            <ServicePreferenceSelector
+              selected={serviceCategory}
+              hasVehicle={driverStatus === 'with_car'}
+              saving={savingPreference}
+              onSelect={handleSelectServiceCategory}
+            />
+          </View>
         </View>
 
         {/* License Credentials Form Card */}
@@ -340,6 +353,28 @@ export default function DriverStatusScreen({ route, navigation }) {
             }}
             className="rounded-3xl p-5 mb-5 shadow-sm"
           >
+            {/* VEHICLE QUALITY STANDARDS & DRIVER-ONLY FALLBACK GUARANTEE */}
+            <View
+              style={{
+                backgroundColor: isDark ? 'rgba(16, 185, 129, 0.08)' : '#f0fdf4',
+                borderColor: isDark ? 'rgba(16, 185, 129, 0.25)' : '#bbf7d0',
+                borderWidth: 1,
+                borderRadius: 16,
+                padding: 12,
+                marginBottom: 14,
+              }}
+            >
+              <View className="flex-row items-center mb-1">
+                <Ionicons name="shield-checkmark" size={16} color="#10b981" style={{ marginRight: 6 }} />
+                <Text style={{ color: isDark ? '#34d399' : '#047857', fontSize: 12, fontWeight: '700' }}>
+                  OgaDriver Quality Standards
+                </Text>
+              </View>
+              <Text style={{ color: themeStyles.subText, fontSize: 11, lineHeight: 16 }}>
+                Only well-maintained cars with clean interiors and functional AC qualify for on-demand rides. If your car is below standard, you will still be approved as a <Text style={{ fontWeight: '700', color: themeStyles.primaryText }}>Professional Driver for Hire</Text> to earn from private hire and chauffeur contracts.
+              </Text>
+            </View>
+
             {/* 1. SMART LIVE VEHICLE PREVIEW CARD (HERO) */}
             <View
               style={{
@@ -1016,7 +1051,7 @@ export default function DriverStatusScreen({ route, navigation }) {
           )}
           
           <CheckboxRow 
-            label="Hourly Chauffeur Hire" 
+            label="Hourly Driver Hire" 
             subtitle="Short errands, meetings & executive airport runs (₦3,500 - ₦10,000/hr)"
             isChecked={workPreferences.hourlyHire} 
             onPress={() => toggleWork('hourlyHire')} 
@@ -1042,15 +1077,16 @@ export default function DriverStatusScreen({ route, navigation }) {
         </View>
 
         {/* Next Step CTA */}
-        <TouchableOpacity 
+        <TouchableOpacity
           style={{ backgroundColor: themeStyles.brandGreen }}
           className="py-4 rounded-2xl items-center shadow-lg mb-10"
           onPress={handleProceed}
         >
-          <Text className="text-slate-950 font-normal text-sm uppercase tracking-wider">
+          <Text style={{ letterSpacing: 0.7 }} className="text-slate-950 font-normal text-sm uppercase">
             Proceed to Vetting & Documents (Step 3) →
           </Text>
         </TouchableOpacity>
+        </View>
       </ScrollView>
 
       {/* TIER OVERRIDE MODAL */}
@@ -1314,6 +1350,7 @@ export default function DriverStatusScreen({ route, navigation }) {
           </View>
         </View>
       </Modal>
+      </KeyboardAvoidingView>
     </SafeAreaView>
   );
 }

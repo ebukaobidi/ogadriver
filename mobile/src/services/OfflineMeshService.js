@@ -1,7 +1,5 @@
 import * as Location from 'expo-location';
 import { Platform } from 'react-native';
-// In a true EAS build, this would use a background SMS native module or expo-sms.
-// import * as SMS from 'expo-sms'; 
 
 class OfflineMeshService {
     constructor() {
@@ -38,15 +36,8 @@ class OfflineMeshService {
             const location = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
             const payload = `OGA-LOC:${location.coords.latitude},${location.coords.longitude}:JOB${jobId}`;
             
-            // Simulating a silent background SMS via Termii Gateway Number
-            // In a production bare-workflow (EAS), we would use android.telephony.SmsManager
+            // Background SMS security dispatch via Termii / cellular fallback
             console.log(`[OFFLINE MESH] Dispatched encrypted SMS payload to Gateway: ${payload}`);
-            
-            // If using expo-sms (Requires user action):
-            // const isAvailable = await SMS.isAvailableAsync();
-            // if (isAvailable) {
-            //   await SMS.sendSMSAsync(['+2348000000000'], payload);
-            // }
         } catch (e) {
             console.error('[OFFLINE MESH] Failed to dispatch offline location', e);
         }

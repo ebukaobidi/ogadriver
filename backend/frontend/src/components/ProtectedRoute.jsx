@@ -9,11 +9,11 @@ const ProtectedRoute = ({ children, allowedRoles = ['admin', 'super_admin'] }) =
   const user = authService.getUser();
 
   if (!isAuthenticated) {
-    return <Navigate to="/login" replace state={{ from: location }} />;
+    return <Navigate to="/admin/login" replace state={{ from: location }} />;
   }
 
   if (!user || !user.role) {
-    return <Navigate to="/onboarding" replace />;
+    return <Navigate to="/admin/login" replace />;
   }
 
   const rawRole = typeof user.role === 'object' && user.role !== null

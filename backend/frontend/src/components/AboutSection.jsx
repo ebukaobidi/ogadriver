@@ -14,14 +14,14 @@ const AboutSection = ({ content }) => {
                     {/* Left Details */}
                     <div className="lg:col-span-7 space-y-6">
                         <span className="text-xs font-mono text-brandMint uppercase tracking-widest border border-brandMint/30 rounded-full px-4 py-1 bg-brandMint/5">
-                            {content?.about?.tagline || 'LAGOS-BORN, PAN-AFRICAN SECURITY'}
+                            {content?.about?.tagline || "A PRODUCT OF CEJMART ISLAND INT'L LTD"}
                         </span>
                         <h2 className="text-3xl sm:text-4xl lg:text-5xl font-black text-white uppercase leading-none"
                             dangerouslySetInnerHTML={{ __html: content?.about?.title || "Securing Africa's <br/>logistics heartland <br/>from the <span class=\"text-brandMint\">source.</span>" }}>
                         </h2>
                         
                         <p className="text-slate-300 text-sm sm:text-base leading-relaxed"
-                           dangerouslySetInnerHTML={{ __html: content?.about?.paragraph_1 || 'Ogadriver was founded in the tech corridors of <strong>Yaba, Lagos</strong> with a single urgent mandate: to resolve the critical trust and identity deficits in Nigeria’s commercial transport and corporate fleet industry. Traditional driver verification in West Africa is broken, relying on easily forged physical papers and unverified guarantees.' }}>
+                           dangerouslySetInnerHTML={{ __html: content?.about?.paragraph_1 || "<strong>OgaDriver is a Product of Cejmart Island Int'l Ltd</strong>, founded in Nigeria with a single urgent mandate: to resolve the critical trust and identity deficits in Nigeria’s commercial transport and corporate fleet industry. Traditional driver verification in West Africa is broken, relying on easily forged physical papers and unverified guarantees." }}>
                         </p>
                         <p className="text-slate-400 text-sm leading-relaxed"
                            dangerouslySetInnerHTML={{ __html: content?.about?.paragraph_2 || 'By deploying our proprietary identity matching pipelines directly connected to the <strong>National Identity Management Commission (NIMC)</strong> and the <strong>Federal Road Safety Corps (FRSC)</strong>, we build an impenetrable digital ledger. From corporate drivers navigating Victoria Island to long-haul haulage pilots traversing the Lagos-Ibadan Expressway, we ensure your vehicles and cargo are operated by high-trust, biometrically authenticated professionals.' }}>

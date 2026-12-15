@@ -74,15 +74,40 @@ Route::get('/health', function () {
     ]);
 });
 
+Route::prefix('partner/stayport')->group(function () {
+    Route::get('/ping', [\App\Http\Controllers\Api\Partner\StayportPartnerController::class, 'ping']);
+    Route::post('/dispatch', [\App\Http\Controllers\Api\Partner\StayportPartnerController::class, 'dispatch']);
+    Route::get('/status/{bookingRef}', [\App\Http\Controllers\Api\Partner\StayportPartnerController::class, 'status']);
+    Route::post('/cancel', [\App\Http\Controllers\Api\Partner\StayportPartnerController::class, 'cancel']);
+});
+Route::post('/partner/stayport/dispatch', [\App\Http\Controllers\Api\Partner\StayportPartnerController::class, 'dispatch']);
+Route::get('/partner/stayport/status/{bookingRef}', [\App\Http\Controllers\Api\Partner\StayportPartnerController::class, 'status']);
+Route::get('/partner/stayport/ping', [\App\Http\Controllers\Api\Partner\StayportPartnerController::class, 'ping']);
+
 // App Config (Mobile Force Update & Maintenance)
 Route::prefix('v1')->group(function () {
-// Bank Account Resolution & Bank List (Available for Hirer and Driver Payments)
+// Bank List (Public read-only; account resolution is authenticated + throttled below)
 Route::get('/bank/banks', [\App\Http\Controllers\Api\DriverPayoutController::class, 'getBanks']);
-Route::post('/bank/resolve', [\App\Http\Controllers\Api\DriverPayoutController::class, 'resolveAccount']);
 Route::get('/banks', [\App\Http\Controllers\Api\DriverPayoutController::class, 'getBanks']);
+
+// =========================================================================
+// Official Stayport.ng × OgaDriver Airport Pickup & Hotel Drop-off Bridge
+// =========================================================================
+Route::prefix('partner/stayport')->group(function () {
+    Route::get('/ping', [\App\Http\Controllers\Api\Partner\StayportPartnerController::class, 'ping']);
+    Route::post('/dispatch', [\App\Http\Controllers\Api\Partner\StayportPartnerController::class, 'dispatch']);
+    Route::get('/status/{bookingRef}', [\App\Http\Controllers\Api\Partner\StayportPartnerController::class, 'status']);
+    Route::post('/cancel', [\App\Http\Controllers\Api\Partner\StayportPartnerController::class, 'cancel']);
+});
+// Backward-compatible direct partner routes
+Route::post('/partner/stayport/dispatch', [\App\Http\Controllers\Api\Partner\StayportPartnerController::class, 'dispatch']);
+Route::get('/partner/stayport/status/{bookingRef}', [\App\Http\Controllers\Api\Partner\StayportPartnerController::class, 'status']);
+Route::get('/partner/stayport/ping', [\App\Http\Controllers\Api\Partner\StayportPartnerController::class, 'ping']);
 
     Route::get('/app-config', [\App\Http\Controllers\Api\AppConfigController::class, 'index']);
 });
+
+Route::get('/app-config', [\App\Http\Controllers\Api\AppConfigController::class, 'index']);
 
 // Site Content (Public)
 Route::get('/site-content', [SiteContentController::class, 'index']);
@@ -136,7 +161,7 @@ Route::prefix('launch-zone')->group(function () {
     Route::get('/config', [LaunchZoneController::class, 'getConfig']);
     Route::get('/states', [LaunchZoneController::class, 'getAllowedStates']);
     Route::get('/cities', [LaunchZoneController::class, 'getAllowedCities']);
-    Route::post('/check', [LaunchZoneController::class, 'checkLocation']);
+    Route::match(['get', 'post'], '/check', [LaunchZoneController::class, 'checkLocation']);
 });
 
 Route::get('/countries', [\App\Http\Controllers\LocationController::class, 'countries']);
@@ -161,18 +186,26 @@ Route::get('/tracking/{booking}/{token}', [BookingController::class, 'getLiveTra
 // Protected API routes (require authentication)
 Route::middleware('auth:sanctum')->group(function () {
 
+    // Centralized Driver Eligibility & Private Document Access (Phase 02A.1)
+    Route::get('/drivers/eligibility', [DriverController::class, 'getEligibility']);
+    Route::post('/commercial/quotes', [DriverController::class, 'issueCommercialQuote']);
+    Route::put('/drivers/{id}/service-preference', [DriverController::class, 'updateServicePreference']);
+    Route::get('/drivers/{driver}/documents/{documentId}/file', [DriverController::class, 'downloadDocument'])
+        ->name('drivers.documents.file');
+
     // Driver management
     Route::apiResource('drivers', DriverController::class);
 
     // Ruthless Driver Portal API Endpoints
     Route::get('/drivers/payout/banks', [\App\Http\Controllers\Api\DriverPayoutController::class, 'getBanks']);
     Route::post('/drivers/payout/resolve', [\App\Http\Controllers\Api\DriverPayoutController::class, 'resolveAccount']);
+    Route::post('/drivers/payout/save-bank', [\App\Http\Controllers\Api\DriverPayoutController::class, 'saveBankAccount']);
+    Route::post('/drivers/bank-details', [\App\Http\Controllers\Api\DriverPayoutController::class, 'saveBankAccount']);
     Route::post('/drivers/payout/request', [\App\Http\Controllers\Api\DriverPayoutController::class, 'requestPayout'])->middleware('throttle:financial');
     Route::get('/drivers/payout/history', [\App\Http\Controllers\Api\DriverPayoutController::class, 'getHistory']);
 
     Route::post('/drivers/sos/trigger', [\App\Http\Controllers\Api\EmergencySosController::class, 'triggerSos'])->middleware('throttle:financial');
     Route::post('/sos/trigger', [\App\Http\Controllers\Api\EmergencySosController::class, 'triggerSos'])->middleware('throttle:financial');
-    Route::post('/drivers/sos/reverse', [\App\Http\Controllers\Api\EmergencySosController::class, 'triggerSos'])->middleware('throttle:financial');
     
     // Apex Protocol Routes
     Route::post('/security/verify-driver-identity', [\App\Http\Controllers\Api\SecurityController::class, 'verifyIdentity']);
@@ -181,6 +214,7 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::get('/drivers/copilot/demand-radar', [\App\Http\Controllers\Api\OgaCopilotController::class, 'getDemandRadar']);
     Route::get('/drivers/nearby-activities', [\App\Http\Controllers\Api\DriverActivitiesController::class, 'getActivities']);
     Route::get('/driver/nearby-activities', [\App\Http\Controllers\Api\DriverActivitiesController::class, 'getActivities']);
+    Route::get('/drivers/destination-presets', [\App\Http\Controllers\Api\DriverController::class, 'destinationPresets']);
 
     Route::get('/drivers/sprints/active', [\App\Http\Controllers\Api\WeeklySprintController::class, 'getActiveSprint']);
     Route::post('/drivers/sprints/claim', [\App\Http\Controllers\Api\WeeklySprintController::class, 'claimPrize']);
@@ -196,6 +230,9 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::get('/drivers/radio/status', [\App\Http\Controllers\Api\OgaRadioController::class, 'getStatus']);
     Route::post('/drivers/radio/floor/request', [\App\Http\Controllers\Api\OgaRadioController::class, 'requestFloor']);
     Route::post('/drivers/radio/floor/release', [\App\Http\Controllers\Api\OgaRadioController::class, 'releaseFloor']);
+    Route::post('/drivers/radio/transmit', [\App\Http\Controllers\Api\OgaRadioController::class, 'transmitVoiceBurst']);
+    Route::get('/drivers/radio/messages', [\App\Http\Controllers\Api\OgaRadioController::class, 'getRecentMessages']);
+    Route::post('/drivers/radio/heartbeat', [\App\Http\Controllers\Api\OgaRadioController::class, 'heartbeat']);
 
     // Corporate VIP Fleet Accounts (Lorenzo Emilio Fleet & Access Control)
     Route::get('/corporate/vip-fleet', [\App\Http\Controllers\Api\CorporateFleetController::class, 'getVipFleet']);
@@ -235,6 +272,7 @@ Route::middleware('auth:sanctum')->group(function () {
     // Payment
     Route::post('payments/verification-fee', [PaymentController::class, 'initiateVerificationFee']);
     Route::post('bookings/{booking}/decline', [BookingController::class, 'declineBooking']);
+    Route::post('bookings/{booking}/arrived', [BookingController::class, 'driverArrived']);
     Route::post('bookings/{booking}/start', [BookingController::class, 'startBooking']);
     Route::post('bookings/{booking}/complete', [BookingController::class, 'completeBooking']);
     Route::post('bookings/{booking}/cancel', [BookingController::class, 'cancelBooking']);
@@ -391,6 +429,7 @@ Route::middleware('auth:sanctum')->group(function () {
     // Wallet endpoints
     Route::prefix('wallet')->group(function () {
         Route::get('/', [WalletController::class, 'index']);
+        Route::get('/virtual-account', [WalletController::class, 'virtualAccount']);
         Route::post('/topup', [WalletController::class, 'topUp']);
         Route::post('/credit', [WalletController::class, 'topUp']);
         Route::post('/deposit', [WalletController::class, 'topUp']);
@@ -406,15 +445,24 @@ Route::middleware('auth:sanctum')->group(function () {
     // System Health
     Route::get('/system/health', [\App\Http\Controllers\Api\Admin\SystemHealthController::class, 'index']);
 
-    // Subscription endpoints
+    // Subscription endpoints (singular and plural aliases for web & mobile)
     Route::prefix('subscription')->group(function () {
         Route::get('/', [SubscriptionController::class, 'status']);
+        Route::get('/status', [SubscriptionController::class, 'status']);
         Route::get('/plans', [SubscriptionController::class, 'plans']);
         Route::post('/subscribe', [SubscriptionController::class, 'subscribe']);
         Route::post('/renew', [SubscriptionController::class, 'renew']);
         // New routes for Shield addâ€‘on and checkout
         Route::post('/shield', [SubscriptionController::class, 'toggleShield']);
         Route::post('/recurring-charge', [SubscriptionController::class, 'chargeRecurringSubscription']);
+    });
+
+    Route::prefix('subscriptions')->group(function () {
+        Route::get('/', [SubscriptionController::class, 'status']);
+        Route::get('/status', [SubscriptionController::class, 'status']);
+        Route::get('/plans', [SubscriptionController::class, 'plans']);
+        Route::post('/subscribe', [SubscriptionController::class, 'subscribe']);
+        Route::post('/renew', [SubscriptionController::class, 'renew']);
     });
 
     Route::post('/payments/verify', [PaymentController::class, 'verify']);
@@ -468,13 +516,21 @@ Route::middleware('auth:sanctum')->group(function () {
         return response()->json(['success' => true, 'data' => $places]);
     });
 
-    // Client Identity / KYC Verification Sync
+    // Client Identity / KYC Verification Submission (explicit pending/manual review — never unconditional verified)
     Route::post('/v1/user/verify-identity', function (\Illuminate\Http\Request $request) {
         $user = $request->user();
-        if ($user && $user->hirer) {
-            $user->hirer->update(['verification_status' => 'verified']);
+        if (!$user || !$user->hirer) {
+            return response()->json(['success' => false, 'status' => 'not_submitted', 'message' => 'Hirer profile not found.'], 404);
         }
-        return response()->json(['success' => true, 'message' => 'Identity verified successfully']);
+        if ($user->hirer->verification_status === 'verified') {
+            return response()->json(['success' => true, 'status' => 'verified', 'message' => 'Identity already verified.']);
+        }
+        $user->hirer->update(['verification_status' => 'pending']);
+        return response()->json([
+            'success' => true,
+            'status' => 'manual_review_required',
+            'message' => 'Identity verification request recorded and queued for review.',
+        ], 202);
     });
 });
 
@@ -495,6 +551,16 @@ Route::middleware(['auth:sanctum', 'admin'])->prefix('telemetry')->group(functio
 Route::middleware(['auth:sanctum', 'admin'])->prefix('admin')->group(function () {
     Route::post('/profile', [\App\Http\Controllers\Api\Admin\AdminProfileController::class, 'update']);
     Route::post('/profile/avatar', [\App\Http\Controllers\Api\Admin\AdminProfileController::class, 'uploadAvatar']);
+
+    // Driver location certification & service areas (LocationCertification panel)
+    Route::get('/service-areas', [\App\Http\Controllers\Api\Admin\AdminLocationCertificationController::class, 'serviceAreas']);
+    Route::get('/drivers/{driver}/location-certification', [\App\Http\Controllers\Api\Admin\AdminLocationCertificationController::class, 'showCertification']);
+    Route::post('/drivers/{driver}/location-certification', [\App\Http\Controllers\Api\Admin\AdminLocationCertificationController::class, 'certify']);
+    Route::get('/drivers/{driver}/location-history', [\App\Http\Controllers\Api\Admin\AdminLocationCertificationController::class, 'locationHistory']);
+
+    // Platform audit trail (list + CSV export)
+    Route::get('/audit-logs', [\App\Http\Controllers\Api\Admin\AdminLocationCertificationController::class, 'auditLogs']);
+    Route::get('/audit-logs/export', [\App\Http\Controllers\Api\Admin\AdminLocationCertificationController::class, 'exportAuditLogs']);
 
     Route::get('/dashboard/overview', [AdminDashboardController::class, 'overview']);
     Route::get('/dashboard/regional', [AdminDashboardController::class, 'regionalOverview']);
@@ -543,6 +609,7 @@ Route::middleware(['auth:sanctum', 'admin'])->prefix('admin')->group(function ()
     Route::get('/drivers-performance', [AdminDriverController::class, 'performance']);
     Route::get('/drivers-verifications', [AdminDriverController::class, 'verifications']);
     Route::post('/drivers/{id}/approve', [AdminDriverController::class, 'approveVerification']);
+    Route::post('/drivers/{id}/approve-as-driver-only', [AdminDriverController::class, 'approveAsDriverOnly']);
     Route::post('/drivers/{id}/reject', [AdminDriverController::class, 'rejectVerification']);
     Route::post('/drivers/{id}/remind', [AdminDriverController::class, 'remindMissingDocuments']);
     Route::post('/drivers/{driverId}/documents/{documentId}/approve', [AdminDriverController::class, 'approveDocument']);
@@ -664,12 +731,29 @@ Route::middleware(['auth:sanctum', 'admin'])->prefix('admin')->group(function ()
         Route::get('/statistics', [DocumentVerificationController::class, 'getStatistics']);
     });
 
-    // Mobile App Management (Force Update, FCM Tokens, Logs)
+    // Mobile App Management (Force Update, FCM Tokens, Logs, Dynamic Feature Switches)
     Route::prefix('mobile')->group(function () {
         Route::get('/config', [\App\Http\Controllers\Api\Admin\AdminMobileConfigController::class, 'getConfig']);
         Route::put('/config', [\App\Http\Controllers\Api\Admin\AdminMobileConfigController::class, 'updateConfig']);
         Route::get('/tokens', [\App\Http\Controllers\Api\Admin\AdminMobileConfigController::class, 'getFcmTokens']);
         Route::get('/logs', [\App\Http\Controllers\Api\Admin\AdminMobileConfigController::class, 'getMobileLogs']);
+    });
+
+    // Ride Bookings & Dispatch Management (Aligned to Mobile App Ride Booking)
+    Route::prefix('rides')->group(function () {
+        Route::get('/', [\App\Http\Controllers\Api\Admin\AdminRideBookingController::class, 'index']);
+        Route::get('/metrics', [\App\Http\Controllers\Api\Admin\AdminRideBookingController::class, 'metrics']);
+        Route::get('/available-drivers', [\App\Http\Controllers\Api\Admin\AdminRideBookingController::class, 'getAvailableDrivers']);
+        Route::get('/{id}', [\App\Http\Controllers\Api\Admin\AdminRideBookingController::class, 'show']);
+        Route::put('/{id}/status', [\App\Http\Controllers\Api\Admin\AdminRideBookingController::class, 'updateStatus']);
+        Route::post('/{id}/assign-driver', [\App\Http\Controllers\Api\Admin\AdminRideBookingController::class, 'assignDriver']);
+    });
+
+    // Vehicle Inspections Management (Aligned to Mobile App Vehicle Inspection)
+    Route::prefix('inspections')->group(function () {
+        Route::get('/', [\App\Http\Controllers\InspectionController::class, 'index']);
+        Route::get('/{id}', [\App\Http\Controllers\InspectionController::class, 'show']);
+        Route::put('/{id}/status', [\App\Http\Controllers\InspectionController::class, 'updateStatus']);
     });
 
     // Super Admin High-Impact Upgrades Endpoints
@@ -695,13 +779,9 @@ Route::middleware(['auth:sanctum'])->prefix('headless')->group(function () {
     Route::post('/webhook', [HeadlessApiController::class, 'webhook']);
 });
 
-// Verification APIs (NIN / NIMC & NUBAN Bank Account Resolution)
-Route::prefix('v1')->group(function () {
-// Bank Account Resolution & Bank List (Available for Hirer and Driver Payments)
-Route::get('/bank/banks', [\App\Http\Controllers\Api\DriverPayoutController::class, 'getBanks']);
-Route::post('/bank/resolve', [\App\Http\Controllers\Api\DriverPayoutController::class, 'resolveAccount']);
-Route::get('/banks', [\App\Http\Controllers\Api\DriverPayoutController::class, 'getBanks']);
-
+// Verification APIs (NIN / NIMC & NUBAN Bank Account Resolution — authenticated + throttled)
+Route::prefix('v1')->middleware(['auth:sanctum', 'throttle:10,1'])->group(function () {
+    Route::post('/bank/resolve', [\App\Http\Controllers\Api\DriverPayoutController::class, 'resolveAccount']);
     Route::post('/verify/nin', [DriverVerificationController::class, 'verifyNIN']);
     Route::post('/verify/bank-account', [DriverVerificationController::class, 'verifyBankAccount']);
 });
@@ -714,15 +794,4 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::get('/support/chat/stream', [SupportChatController::class, 'streamChat']);
 });
 
-
-
-
-
-
 Route::post('/webhooks/termii/sms', [\App\Http\Controllers\Api\SmsWebhookController::class, 'handleIncoming']);
-
-
-// Bank Account Resolution & Bank List (Available for Hirer and Driver Payments)
-Route::get('/bank/banks', [\App\Http\Controllers\Api\DriverPayoutController::class, 'getBanks']);
-Route::post('/bank/resolve', [\App\Http\Controllers\Api\DriverPayoutController::class, 'resolveAccount']);
-Route::get('/banks', [\App\Http\Controllers\Api\DriverPayoutController::class, 'getBanks']);

@@ -1,9 +1,20 @@
 import React, { useEffect, useState } from 'react';
-import { View, Text, ScrollView, RefreshControl, TouchableOpacity, Platform } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import {
+  View,
+  Text,
+  ScrollView,
+  RefreshControl,
+  TouchableOpacity,
+  Platform,
+  Modal,
+  TextInput,
+  ActivityIndicator,
+  Alert,
+  KeyboardAvoidingView,
+} from 'react-native';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as SecureStore from 'expo-secure-store';
-import { authService, api } from '../../api/api';
-import HeaderBar from '../../components/HeaderBar';
+import { authService, api, extractArray } from '../../api/api';
 import { Ionicons } from '@expo/vector-icons';
 import { useTheme } from '../../context/ThemeContext';
 import { useCountry } from '../../context/CountryContext';
@@ -16,12 +27,25 @@ const Storage = {
     } catch (e) {
       return null;
     }
-  }
+  },
+  setItemAsync: async (key, value) => {
+    try {
+      if (Platform.OS === 'web') {
+        if (typeof localStorage !== 'undefined') localStorage.setItem(key, value);
+        return;
+      }
+      await SecureStore.setItemAsync(key, value);
+    } catch (e) {}
+  },
 };
 
+const PRESET_CASHOUT_AMOUNTS = [5000, 10000, 25000, 50000];
+
 export default function EarningsScreen({ navigation }) {
+  const insets = useSafeAreaInsets();
   const { isDark } = useTheme();
-  const { country: globalCountry } = useCountry();
+  const { country: globalCountry, getBanksForCountry } = useCountry();
+
   const [earnings, setEarnings] = useState({
     this_week: 0,
     rides_earnings: 0,
@@ -29,80 +53,28 @@ export default function EarningsScreen({ navigation }) {
     today_earnings: 0,
     month_earnings: 0,
     total_earnings: 0,
-    bank_name: ''
+    wallet_balance: 0,
   });
-  const [savedBankDisplay, setSavedBankDisplay] = useState('Add Bank Account');
+  const [payoutHistory, setPayoutHistory] = useState([]);
   const [refreshing, setRefreshing] = useState(false);
 
-  const fetchEarnings = async () => {
-    try {
-      const stored = await Storage.getItemAsync('driver_saved_bank_accounts');
-      let foundLocalBank = false;
-      if (stored) {
-        try {
-          const parsed = JSON.parse(stored);
-          if (Array.isArray(parsed) && parsed.length > 0) {
-            setSavedBankDisplay(`${parsed[0].bankName.split(' ')[0]} (••${parsed[0].accountNumber.slice(-4)})`);
-            foundLocalBank = true;
-          }
-        } catch (e) {}
-      }
+  // Linked Bank Account State
+  const [linkedBank, setLinkedBank] = useState(null);
+  const [banksList, setBanksList] = useState([]);
+  const [bankSearchQuery, setBankSearchQuery] = useState('');
+  const [selectedBank, setSelectedBank] = useState(null);
+  const [accountNumber, setAccountNumber] = useState('');
+  const [accountName, setAccountName] = useState('');
+  const [resolveError, setResolveError] = useState('');
+  const [resolvingAccount, setResolvingAccount] = useState(false);
+  const [savingBank, setSavingBank] = useState(false);
 
-      const user = await authService.getUser().catch(() => null);
-      if (user?.driver_id || user?.driver?.id) {
-        const driverId = user.driver_id || user.driver.id;
-        const [summaryRes, walletRes] = await Promise.all([
-          api.get(`/drivers/${driverId}/earnings-summary`).catch(() => null),
-          api.get('/wallet').catch(() => null)
-        ]);
-        if (summaryRes?.data?.data) {
-          setEarnings(prev => ({
-            ...prev,
-            ...summaryRes.data.data
-          }));
-        }
-      }
-      if (!foundLocalBank && user?.bank_name) {
-        setSavedBankDisplay(user.bank_name);
-      } else if (!foundLocalBank && !user?.bank_name) {
-        setSavedBankDisplay('Add Bank Account');
-      }
-    } catch (error) {
-      console.log('Error fetching earnings:', error);
-    }
-  };
+  // Modals
+  const [showLinkBankModal, setShowLinkBankModal] = useState(false);
+  const [showCashoutModal, setShowCashoutModal] = useState(false);
+  const [withdrawAmount, setWithdrawAmount] = useState('10000');
+  const [withdrawing, setWithdrawing] = useState(false);
 
-  useEffect(() => {
-    fetchEarnings();
-    const unsubscribe = navigation?.addListener ? navigation.addListener('focus', () => {
-      fetchEarnings();
-    }) : undefined;
-    return unsubscribe;
-  }, [navigation, globalCountry]);
-
-  const handleCashoutPress = () => {
-    // Navigate directly to Driver Wallet under Profile on the Cash Out (withdraw) tab
-    try {
-      navigation.navigate('Profile', {
-        screen: 'DriverWallet',
-        params: { initialTab: 'withdraw', tab: 'withdraw' }
-      });
-    } catch (e) {
-      try {
-        navigation.navigate('DriverWallet', { initialTab: 'withdraw', tab: 'withdraw' });
-      } catch (err) {
-        console.log('Error navigating to DriverWallet:', err);
-      }
-    }
-  };
-
-  const onRefresh = async () => {
-    setRefreshing(true);
-    await fetchEarnings();
-    setRefreshing(false);
-  };
-
-  const daysOfWeek = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
   const currencySymbol = globalCountry?.symbol || '₦';
 
   const themeStyles = {
@@ -115,81 +87,308 @@ export default function EarningsScreen({ navigation }) {
     heroCardBg: isDark ? '#00e588' : '#059669',
     heroTextColor: isDark ? '#090d16' : '#ffffff',
     heroSubTextColor: isDark ? '#044e39' : '#d1fae5',
+    brandGreen: isDark ? '#00e588' : '#059669',
   };
+
+  const fetchBanks = async (countryId) => {
+    const cid = (countryId || globalCountry?.id || 'nigeria').toLowerCase();
+    try {
+      const res = await api.get(`/drivers/payout/banks?country=${cid}`).catch(() => null);
+      if (res?.data?.data && res.data.data.length > 0) {
+        setBanksList(res.data.data);
+        if (!selectedBank) setSelectedBank(res.data.data[0]);
+        return;
+      }
+    } catch (e) {}
+    const fallback = getBanksForCountry ? getBanksForCountry(cid) : [];
+    setBanksList(fallback);
+    if (fallback.length > 0 && !selectedBank) setSelectedBank(fallback[0]);
+  };
+
+  const fetchEarningsAndBank = async () => {
+    try {
+      let localBank = null;
+      const stored = await Storage.getItemAsync('driver_saved_bank_accounts');
+      if (stored) {
+        try {
+          const parsed = JSON.parse(stored);
+          if (Array.isArray(parsed) && parsed.length > 0 && parsed[0].accountNumber) {
+            localBank = parsed[0];
+            setLinkedBank(localBank);
+          }
+        } catch (e) {}
+      }
+
+      const [meRes, walletRes, historyRes] = await Promise.all([
+        api.get('/auth/me').catch(() => null),
+        api.get('/wallet').catch(() => null),
+        api.get('/drivers/payout/history').catch(() => null),
+      ]);
+
+      const liveUser = meRes?.data?.user || (await authService.getUser().catch(() => null));
+      if (liveUser) {
+        await Storage.setItemAsync('user', JSON.stringify(liveUser));
+      }
+
+      const driverId = liveUser?.driver_id || liveUser?.driver?.id;
+      if (driverId) {
+        const summaryRes = await api.get(`/drivers/${driverId}/earnings-summary`).catch(() => null);
+        if (summaryRes?.data?.data) {
+          const sData = summaryRes.data.data;
+          setEarnings((prev) => ({
+            ...prev,
+            ...sData,
+          }));
+          if (!localBank && sData.account_number && sData.bank_name) {
+            const dbBank = {
+              id: 'db_primary',
+              bankName: sData.bank_name,
+              bankCode: sData.bank_code || '058',
+              accountNumber: sData.account_number,
+              accountName: sData.account_name || liveUser?.name || '',
+            };
+            setLinkedBank(dbBank);
+            await Storage.setItemAsync('driver_saved_bank_accounts', JSON.stringify([dbBank]));
+            localBank = dbBank;
+          }
+        }
+      }
+
+      if (walletRes?.data) {
+        const wData = walletRes.data.wallet || walletRes.data.data || walletRes.data;
+        const avail = parseFloat(wData?.available_balance ?? wData?.balance ?? 0) || 0;
+        setEarnings((prev) => ({ ...prev, wallet_balance: avail }));
+      }
+
+      if (historyRes?.data?.data) {
+        setPayoutHistory(extractArray(historyRes.data.data));
+      }
+
+      if (!localBank && liveUser?.account_number && liveUser?.bank_name) {
+        const uBank = {
+          id: 'user_primary',
+          bankName: liveUser.bank_name,
+          bankCode: liveUser.bank_code || '058',
+          accountNumber: liveUser.account_number,
+          accountName: liveUser.account_name || liveUser.name || '',
+        };
+        setLinkedBank(uBank);
+        await Storage.setItemAsync('driver_saved_bank_accounts', JSON.stringify([uBank]));
+      }
+    } catch (error) {
+      console.log('Error fetching earnings:', error);
+    }
+  };
+
+  useEffect(() => {
+    fetchBanks(globalCountry?.id);
+    fetchEarningsAndBank();
+    const unsubscribe = navigation?.addListener
+      ? navigation.addListener('focus', () => {
+          fetchEarningsAndBank();
+        })
+      : undefined;
+    return unsubscribe;
+  }, [navigation, globalCountry]);
+
+  const onRefresh = async () => {
+    setRefreshing(true);
+    await fetchEarningsAndBank();
+    setRefreshing(false);
+  };
+
+  // Automated NUBAN Resolution & Instant Auto-Save when 10 digits are entered
+  const triggerAutomatedResolution = async (accNum, bankObj) => {
+    const cleanNum = String(accNum || '').replace(/[^0-9]/g, '');
+    setAccountNumber(cleanNum);
+    setResolveError('');
+
+    const targetBank = bankObj || selectedBank;
+    if (cleanNum.length < 10) {
+      setAccountName('');
+      return;
+    }
+
+    if (!targetBank) {
+      setResolveError('Please select your bank above first.');
+      return;
+    }
+
+    try {
+      setResolvingAccount(true);
+      const res = await api.post('/drivers/payout/resolve', {
+        account_number: cleanNum,
+        bank_code: targetBank.code,
+        bank_name: targetBank.name,
+        save_account: true,
+        country: globalCountry?.id || 'nigeria',
+      });
+
+      const resolvedName = res?.data?.data?.account_name;
+      if (resolvedName) {
+        setAccountName(resolvedName);
+        setResolveError('');
+
+        // Automatically persist to backend & local storage
+        const newBankObj = {
+          id: `acc_${Date.now()}`,
+          bankName: targetBank.name,
+          bankCode: targetBank.code,
+          accountNumber: cleanNum,
+          accountName: resolvedName,
+          country: globalCountry?.id || 'nigeria',
+          isDefault: true,
+        };
+        setLinkedBank(newBankObj);
+        await Storage.setItemAsync('driver_saved_bank_accounts', JSON.stringify([newBankObj]));
+        await api.post('/drivers/payout/save-bank', {
+          bank_code: targetBank.code,
+          bank_name: targetBank.name,
+          account_number: cleanNum,
+          account_name: resolvedName,
+        }).catch(() => null);
+      } else {
+        setAccountName('');
+        setResolveError('Could not verify account number with selected bank.');
+      }
+    } catch (err) {
+      setAccountName('');
+      setResolveError(
+        err.response?.data?.message || 'Account verification failed. Check the 10-digit account number and bank.'
+      );
+    } finally {
+      setResolvingAccount(false);
+    }
+  };
+
+  const handleSelectBankInModal = (bank) => {
+    setSelectedBank(bank);
+    if (accountNumber.length === 10) {
+      triggerAutomatedResolution(accountNumber, bank);
+    }
+  };
+
+  const handleConfirmLinkBank = async () => {
+    if (!selectedBank) {
+      Alert.alert('Select Bank', 'Please select your bank from the list.');
+      return;
+    }
+    if (accountNumber.length < 10) {
+      Alert.alert('Account Number', 'Please enter your 10-digit NUBAN bank account number.');
+      return;
+    }
+    if (!accountName) {
+      await triggerAutomatedResolution(accountNumber, selectedBank);
+      return;
+    }
+
+    try {
+      setSavingBank(true);
+      await api.post('/drivers/payout/save-bank', {
+        bank_code: selectedBank.code,
+        bank_name: selectedBank.name,
+        account_number: accountNumber,
+        account_name: accountName,
+      });
+
+      const savedObj = {
+        id: `acc_${Date.now()}`,
+        bankName: selectedBank.name,
+        bankCode: selectedBank.code,
+        accountNumber,
+        accountName,
+        country: globalCountry?.id || 'nigeria',
+        isDefault: true,
+      };
+      setLinkedBank(savedObj);
+      await Storage.setItemAsync('driver_saved_bank_accounts', JSON.stringify([savedObj]));
+      setShowLinkBankModal(false);
+      Alert.alert('Bank Linked', `${selectedBank.name} (${accountNumber} • ${accountName}) is now linked for automated payouts.`);
+    } catch (err) {
+      Alert.alert('Error', err.response?.data?.message || 'Could not save bank account.');
+    } finally {
+      setSavingBank(false);
+    }
+  };
+
+  const openConversations = () => {
+    try {
+      navigation.navigate('Home', { screen: 'Conversations' });
+    } catch (e) {
+      try {
+        navigation.navigate('Profile', { screen: 'Conversations' });
+      } catch (err) {}
+    }
+  };
+
+  const filteredBanks = (banksList || []).filter((b) => {
+    const q = (bankSearchQuery || '').toLowerCase().trim();
+    if (!q) return true;
+    return (b.name || '').toLowerCase().includes(q) || (b.code || '').toLowerCase().includes(q);
+  });
+
+  const daysOfWeek = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
 
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: themeStyles.screenBg }}>
-      {/* Clean Top Navigation Bar (No bulky banner, no back arrow) */}
-      <View className="px-4 pt-3 pb-2 flex-row justify-between items-center">
-        <View className="flex-1 mr-3">
+      {/* Top Navigation Bar */}
+      <View style={{ paddingHorizontal: 16, paddingTop: 12, paddingBottom: 8, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+        <View style={{ flex: 1, marginRight: 12 }}>
           <Text style={{ color: themeStyles.titleText, fontSize: 24, fontWeight: '700' }} numberOfLines={1}>
             Earnings
           </Text>
           <Text style={{ color: themeStyles.subText, fontSize: 12, marginTop: 1 }} numberOfLines={1}>
-            Weekly payout & commission-free income
+            0% Commission • Automated Bank Payouts
           </Text>
         </View>
 
-        <View className="flex-row items-center">
+        <View style={{ flexDirection: 'row', alignItems: 'center' }}>
           <TouchableOpacity
-            onPress={handleCashoutPress}
-            style={{ 
-              backgroundColor: themeStyles.heroCardBg, 
-              paddingHorizontal: 12,
-              height: 36,
-              borderRadius: 12,
-              flexDirection: 'row',
-              alignItems: 'center',
-              justifyContent: 'center',
-              marginRight: 8
-            }}
-            accessibilityLabel="Wallet"
-          >
-            <Ionicons name="wallet-outline" size={16} color={themeStyles.heroTextColor} style={{ marginRight: 4 }} />
-            <Text style={{ color: themeStyles.heroTextColor, fontSize: 12, fontWeight: '600' }}>Wallet</Text>
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            onPress={() => navigation?.navigate('Conversations')}
-            style={{ 
-              backgroundColor: themeStyles.cardBg, 
+            onPress={openConversations}
+            style={{
+              backgroundColor: themeStyles.cardBg,
               borderColor: themeStyles.cardBorder,
               borderWidth: 1,
-              width: 36,
-              height: 36,
+              width: 38,
+              height: 38,
               borderRadius: 12,
               alignItems: 'center',
-              justifyContent: 'center'
+              justifyContent: 'center',
             }}
-            accessibilityLabel="Notifications"
           >
-            <Ionicons name="notifications-outline" size={16} color={themeStyles.brandGreen} />
+            <Ionicons name="chatbubble-ellipses-outline" size={18} color={themeStyles.brandGreen} />
           </TouchableOpacity>
         </View>
       </View>
 
       <ScrollView
-        className="flex-1 px-4 pt-3"
+        style={{ flex: 1, paddingHorizontal: 16, paddingTop: 12 }}
         contentContainerStyle={{ paddingBottom: 100 }}
         showsVerticalScrollIndicator={false}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={themeStyles.heroCardBg} />}
       >
         {/* Hero Card — Weekly Earnings */}
-        <View 
-          style={{ backgroundColor: themeStyles.heroCardBg }} 
-          className="rounded-3xl p-5 mb-4 shadow-xl"
+        <View
+          style={{
+            backgroundColor: themeStyles.heroCardBg,
+            borderRadius: 24,
+            padding: 20,
+            marginBottom: 16,
+          }}
         >
-          <Text style={{ color: themeStyles.heroSubTextColor }} className="text-xs font-normal uppercase tracking-wider">
-            This week ({globalCountry?.currency || 'NGN'})
-          </Text>
-          <Text style={{ color: themeStyles.heroTextColor }} className="font-normal text-4xl mt-1 mb-8">
+          <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+            <Text style={{ color: themeStyles.heroSubTextColor, fontSize: 11, fontWeight: '700', textTransform: 'uppercase', letterSpacing: 1 }} numberOfLines={1}>
+              This Week ({globalCountry?.currency || 'NGN'})
+            </Text>
+          </View>
+
+          <Text style={{ color: themeStyles.heroTextColor, fontSize: 36, fontWeight: '900', marginTop: 6, marginBottom: 20 }} numberOfLines={1} adjustsFontSizeToFit>
             {currencySymbol}{Number(earnings.this_week || 0).toLocaleString()}
           </Text>
 
-          {/* Days Row */}
-          <View className="flex-row justify-between items-center px-1">
+          <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: 4 }}>
             {daysOfWeek.map((day, idx) => (
-              <Text key={idx} style={{ color: themeStyles.heroTextColor }} className="font-normal text-xs">
+              <Text key={idx} style={{ color: themeStyles.heroTextColor, fontSize: 12, fontWeight: '700' }}>
                 {day}
               </Text>
             ))}
@@ -197,83 +396,384 @@ export default function EarningsScreen({ navigation }) {
         </View>
 
         {/* Breakdown Row — Rides vs Hire Contracts */}
-        <View className="flex-row justify-between mb-3">
-          {/* Rides Breakdown Card */}
-          <View 
-            style={{ 
-              backgroundColor: themeStyles.cardBg, 
-              borderColor: themeStyles.cardBorder, 
-              borderWidth: 1 
-            }} 
-            className="flex-1 rounded-3xl p-4 mr-1.5 shadow-sm"
+        <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginBottom: 14 }}>
+          <TouchableOpacity
+            onPress={() => navigation.navigate('Home')}
+            style={{
+              flex: 1,
+              backgroundColor: themeStyles.cardBg,
+              borderColor: themeStyles.cardBorder,
+              borderWidth: 1,
+              borderRadius: 20,
+              padding: 16,
+              marginRight: 6,
+            }}
           >
-            <Text style={{ color: themeStyles.subText }} className="text-xs font-normal mb-1">
-              Rides
-            </Text>
-            <Text style={{ color: themeStyles.primaryText }} className="font-normal text-xl">
+            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
+              <Text style={{ color: themeStyles.subText, fontSize: 12 }}>Rides</Text>
+              <Ionicons name="car-sport-outline" size={15} color={themeStyles.brandGreen} />
+            </View>
+            <Text style={{ color: themeStyles.primaryText, fontSize: 20, fontWeight: '700' }} numberOfLines={1} adjustsFontSizeToFit>
               {currencySymbol}{Number(earnings.rides_earnings || 0).toLocaleString()}
             </Text>
-          </View>
+          </TouchableOpacity>
 
-          {/* Hire Contracts Breakdown Card */}
-          <View 
-            style={{ 
-              backgroundColor: themeStyles.cardBg, 
-              borderColor: themeStyles.cardBorder, 
-              borderWidth: 1 
-            }} 
-            className="flex-1 rounded-3xl p-4 ml-1.5 shadow-sm"
+          <TouchableOpacity
+            onPress={() => navigation.navigate('Jobs')}
+            style={{
+              flex: 1,
+              backgroundColor: themeStyles.cardBg,
+              borderColor: themeStyles.cardBorder,
+              borderWidth: 1,
+              borderRadius: 20,
+              padding: 16,
+              marginLeft: 6,
+            }}
           >
-            <Text style={{ color: themeStyles.subText }} className="text-xs font-normal mb-1">
-              Hire contracts
-            </Text>
-            <Text style={{ color: themeStyles.primaryText }} className="font-normal text-xl">
+            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
+              <Text style={{ color: themeStyles.subText, fontSize: 12 }}>Hire Contracts</Text>
+              <Ionicons name="briefcase-outline" size={15} color={themeStyles.brandGreen} />
+            </View>
+            <Text style={{ color: themeStyles.primaryText, fontSize: 20, fontWeight: '700' }} numberOfLines={1} adjustsFontSizeToFit>
               {currencySymbol}{Number(earnings.hire_earnings || 0).toLocaleString()}
             </Text>
-          </View>
+          </TouchableOpacity>
         </View>
 
-        {/* Cash Out to Bank Trigger */}
-        <TouchableOpacity
-          style={{ 
-            backgroundColor: themeStyles.cardBg, 
-            borderColor: themeStyles.cardBorder, 
-            borderWidth: 1 
-          }} 
-          className="rounded-3xl p-4 flex-row justify-between items-center mb-4 shadow-sm"
-          onPress={handleCashoutPress}
+        {/* LINKED PAYOUT BANK — TWO-LINE STYLE */}
+        <View
+          style={{
+            backgroundColor: themeStyles.cardBg,
+            borderColor: themeStyles.cardBorder,
+            borderWidth: 1,
+            borderRadius: 18,
+            paddingHorizontal: 16,
+            paddingVertical: 14,
+            marginBottom: 14,
+            flexDirection: 'row',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+          }}
         >
-          <View className="flex-1 mr-2">
-            <Text style={{ color: themeStyles.primaryText }} className="font-normal text-base">
-              Cash out to bank
-            </Text>
-            <Text style={{ color: themeStyles.subText }} className="font-normal text-xs mt-0.5">
-              Instant 24/7 transfer in {globalCountry?.name || 'Nigeria'}
-            </Text>
+          <View style={{ flexDirection: 'row', alignItems: 'center', flex: 1, marginRight: 12 }}>
+            <View
+              style={{
+                width: 42,
+                height: 42,
+                borderRadius: 12,
+                backgroundColor: isDark ? 'rgba(0, 229, 136, 0.12)' : '#ecfdf5',
+                alignItems: 'center',
+                justifyContent: 'center',
+                marginRight: 12,
+                flexShrink: 0,
+              }}
+            >
+              <Ionicons name="business" size={20} color={themeStyles.brandGreen} />
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text
+                style={{ color: themeStyles.primaryText, fontSize: 14, fontWeight: '700' }}
+                numberOfLines={1}
+              >
+                {linkedBank ? linkedBank.bankName : 'Linked Payout Bank'}
+              </Text>
+              <Text
+                style={{
+                  color: linkedBank ? themeStyles.brandGreen : themeStyles.subText,
+                  fontSize: 12,
+                  marginTop: 2,
+                  fontWeight: linkedBank ? '600' : '400',
+                }}
+                numberOfLines={1}
+              >
+                {linkedBank
+                  ? `${linkedBank.accountNumber} • ${linkedBank.accountName}`
+                  : 'Tap to link bank account for direct payouts'}
+              </Text>
+            </View>
           </View>
-          <View className="flex-row items-center max-w-[45%]">
-            <Text style={{ color: themeStyles.subText }} className="text-sm font-normal mr-1" numberOfLines={1} ellipsizeMode="tail">
-              {savedBankDisplay}
-            </Text>
-            <Ionicons name="chevron-forward" size={16} color={themeStyles.subText} />
-          </View>
-        </TouchableOpacity>
 
-        {/* Subscription Info Card */}
-        <View 
-          style={{ 
+          <TouchableOpacity
+            onPress={() => {
+              if (linkedBank) {
+                setAccountNumber(linkedBank.accountNumber || '');
+                setAccountName(linkedBank.accountName || '');
+              }
+              setShowLinkBankModal(true);
+            }}
+            style={{
+              backgroundColor: isDark ? 'rgba(0, 229, 136, 0.15)' : '#ecfdf5',
+              borderColor: themeStyles.brandGreen,
+              borderWidth: 1,
+              paddingHorizontal: 12,
+              paddingVertical: 7,
+              borderRadius: 10,
+              flexShrink: 0,
+            }}
+            activeOpacity={0.7}
+          >
+            <Text style={{ color: themeStyles.brandGreen, fontSize: 12, fontWeight: '700' }}>
+              {linkedBank ? 'Change Bank' : '+ Link Bank'}
+            </Text>
+          </TouchableOpacity>
+        </View>
+
+        {/* Subscription Info Banner */}
+        <View
+          style={{
             backgroundColor: isDark ? 'rgba(0, 229, 136, 0.08)' : 'rgba(5, 150, 105, 0.08)',
             borderColor: isDark ? 'rgba(0, 229, 136, 0.25)' : 'rgba(5, 150, 105, 0.25)',
-            borderWidth: 1 
+            borderWidth: 1,
+            borderRadius: 16,
+            padding: 14,
+            flexDirection: 'row',
+            alignItems: 'center',
+            marginBottom: 18,
           }}
-          className="rounded-2xl p-3.5 flex-row items-center justify-center mt-2 mb-6"
         >
-          <Ionicons name="shield-checkmark" size={16} color={themeStyles.heroCardBg} style={{ marginRight: 8 }} />
-          <Text style={{ color: themeStyles.primaryText }} className="text-xs text-center font-normal flex-1">
-            You keep 100% of your earnings — OgaDriver charges a subscription, never commission.
+          <Ionicons name="shield-checkmark" size={18} color={themeStyles.heroCardBg} style={{ marginRight: 8 }} />
+          <Text style={{ color: themeStyles.primaryText, fontSize: 12, flex: 1 }}>
+            You keep 100% of your earnings — OgaDriver charges a flat subscription, never commission.
           </Text>
         </View>
+
+        {/* Recent Payouts History */}
+        {payoutHistory.length > 0 && (
+          <View style={{ marginBottom: 20 }}>
+            <Text style={{ color: themeStyles.primaryText, fontSize: 14, fontWeight: '700', marginBottom: 10 }}>
+              Recent Bank Payouts
+            </Text>
+            {payoutHistory.slice(0, 5).map((item, idx) => (
+              <View
+                key={item.id || idx}
+                style={{
+                  backgroundColor: themeStyles.cardBg,
+                  borderColor: themeStyles.cardBorder,
+                  borderWidth: 1,
+                  borderRadius: 16,
+                  padding: 14,
+                  marginBottom: 8,
+                  flexDirection: 'row',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                }}
+              >
+                <View style={{ flex: 1, marginRight: 10 }}>
+                  <Text style={{ color: themeStyles.primaryText, fontSize: 13, fontWeight: '700' }}>
+                    {item.bank_name} ({item.account_number})
+                  </Text>
+                  <Text style={{ color: themeStyles.subText, fontSize: 11, marginTop: 2 }}>
+                    {item.account_name} • {String(item.status || 'processing').toUpperCase()}
+                  </Text>
+                </View>
+                <Text style={{ color: themeStyles.brandGreen, fontSize: 14, fontWeight: '800' }}>
+                  {currencySymbol}{Number(item.amount || 0).toLocaleString()}
+                </Text>
+              </View>
+            ))}
+          </View>
+        )}
       </ScrollView>
+
+      {/* ─── MODAL 1: AUTOMATED LINK BANK ACCOUNT ─── */}
+      <Modal
+        visible={showLinkBankModal}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setShowLinkBankModal(false)}
+      >
+        <KeyboardAvoidingView
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+          style={{ flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(0,0,0,0.75)' }}
+        >
+          <View
+            style={{
+              backgroundColor: isDark ? '#121927' : '#ffffff',
+              borderColor: isDark ? '#1e293b' : '#e2e8f0',
+              borderTopWidth: 1,
+              borderTopLeftRadius: 28,
+              borderTopRightRadius: 28,
+              padding: 22,
+              paddingBottom: Math.max(insets.bottom, 22),
+              maxHeight: '88%',
+            }}
+          >
+            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
+              <View>
+                <Text style={{ color: themeStyles.primaryText, fontSize: 18, fontWeight: '800' }}>
+                  Link Bank Account
+                </Text>
+                <Text style={{ color: themeStyles.subText, fontSize: 12 }}>
+                  Select your bank and enter your 10-digit account number
+                </Text>
+              </View>
+              <TouchableOpacity onPress={() => setShowLinkBankModal(false)}>
+                <Ionicons name="close-circle" size={26} color={themeStyles.subText} />
+              </TouchableOpacity>
+            </View>
+
+            {/* Search Bank Input */}
+            <TextInput
+              value={bankSearchQuery}
+              onChangeText={setBankSearchQuery}
+              placeholder="Search bank (e.g. GTBank, Access, Zenith, OPay, Moniepoint)..."
+              placeholderTextColor="#64748b"
+              style={{
+                backgroundColor: isDark ? '#090d16' : '#f8fafc',
+                borderColor: isDark ? '#1e293b' : '#cbd5e1',
+                borderWidth: 1,
+                borderRadius: 12,
+                paddingHorizontal: 14,
+                paddingVertical: 10,
+                color: themeStyles.primaryText,
+                fontSize: 13,
+                marginBottom: 10,
+              }}
+            />
+
+            {/* Scrollable Bank List */}
+            <ScrollView
+              nestedScrollEnabled
+              style={{
+                maxHeight: 165,
+                backgroundColor: isDark ? '#090d16' : '#f8fafc',
+                borderColor: isDark ? '#1e293b' : '#cbd5e1',
+                borderWidth: 1,
+                borderRadius: 14,
+                marginBottom: 14,
+              }}
+            >
+              {filteredBanks.map((b) => {
+                const isSelected = selectedBank?.code === b.code;
+                return (
+                  <TouchableOpacity
+                    key={b.code}
+                    onPress={() => handleSelectBankInModal(b)}
+                    style={{
+                      backgroundColor: isSelected ? 'rgba(16,185,129,0.16)' : 'transparent',
+                      borderBottomColor: isDark ? '#1e293b' : '#e2e8f0',
+                      borderBottomWidth: 1,
+                      paddingHorizontal: 14,
+                      paddingVertical: 11,
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                    }}
+                  >
+                    <Text
+                      style={{
+                        color: isSelected ? themeStyles.brandGreen : themeStyles.primaryText,
+                        fontSize: 13,
+                        fontWeight: isSelected ? '700' : '500',
+                      }}
+                    >
+                      {b.name}
+                    </Text>
+                    {isSelected && <Ionicons name="checkmark-circle" size={18} color={themeStyles.brandGreen} />}
+                  </TouchableOpacity>
+                );
+              })}
+            </ScrollView>
+
+            {/* 10-Digit Account Number Input */}
+            <Text style={{ color: themeStyles.subText, fontSize: 11, fontWeight: '700', textTransform: 'uppercase', marginBottom: 6 }}>
+              10-Digit NUBAN Account Number
+            </Text>
+            <View
+              style={{
+                backgroundColor: isDark ? '#090d16' : '#f8fafc',
+                borderColor: accountName ? themeStyles.brandGreen : (isDark ? '#1e293b' : '#cbd5e1'),
+                borderWidth: 1,
+                borderRadius: 14,
+                paddingHorizontal: 14,
+                paddingVertical: 12,
+                flexDirection: 'row',
+                alignItems: 'center',
+                marginBottom: 10,
+              }}
+            >
+              <TextInput
+                value={accountNumber}
+                onChangeText={(txt) => triggerAutomatedResolution(txt, selectedBank)}
+                placeholder="0123456789"
+                placeholderTextColor="#64748b"
+                keyboardType="numeric"
+                maxLength={10}
+                style={{
+                  color: themeStyles.primaryText,
+                  flex: 1,
+                  fontSize: 16,
+                  fontWeight: '700',
+                  letterSpacing: 1,
+                }}
+              />
+              {resolvingAccount && <ActivityIndicator size="small" color={themeStyles.brandGreen} />}
+            </View>
+
+            {/* Verified Account Holder Badge */}
+            {accountName ? (
+              <View
+                style={{
+                  backgroundColor: 'rgba(16,185,129,0.12)',
+                  borderColor: themeStyles.brandGreen,
+                  borderWidth: 1,
+                  borderRadius: 14,
+                  padding: 12,
+                  marginBottom: 14,
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                }}
+              >
+                <Ionicons name="checkmark-circle" size={18} color={themeStyles.brandGreen} style={{ marginRight: 8 }} />
+                <View style={{ flex: 1 }}>
+                  <Text style={{ color: themeStyles.subText, fontSize: 10, textTransform: 'uppercase', fontWeight: '700' }}>
+                    Verified Account Holder
+                  </Text>
+                  <Text style={{ color: themeStyles.primaryText, fontSize: 13, fontWeight: '800', marginTop: 1 }}>
+                    {accountName}
+                  </Text>
+                </View>
+              </View>
+            ) : null}
+
+            {resolveError ? (
+              <View
+                style={{
+                  backgroundColor: 'rgba(239,68,68,0.12)',
+                  borderColor: '#ef4444',
+                  borderWidth: 1,
+                  borderRadius: 12,
+                  padding: 10,
+                  marginBottom: 12,
+                }}
+              >
+                <Text style={{ color: '#ef4444', fontSize: 12, fontWeight: '600' }}>{resolveError}</Text>
+              </View>
+            ) : null}
+
+            <TouchableOpacity
+              onPress={handleConfirmLinkBank}
+              disabled={savingBank || resolvingAccount}
+              style={{
+                backgroundColor: themeStyles.brandGreen,
+                paddingVertical: 15,
+                borderRadius: 14,
+                alignItems: 'center',
+                justifyContent: 'center',
+                opacity: savingBank || resolvingAccount ? 0.7 : 1,
+              }}
+            >
+              {savingBank ? (
+                <ActivityIndicator color="#090d16" />
+              ) : (
+                <Text style={{ color: '#090d16', fontWeight: '800', fontSize: 14, textTransform: 'uppercase' }}>
+                  {accountName ? 'Save & Link Bank Account' : 'Verify & Link Bank Account'}
+                </Text>
+              )}
+            </TouchableOpacity>
+          </View>
+        </KeyboardAvoidingView>
+      </Modal>
     </SafeAreaView>
   );
 }

@@ -560,7 +560,7 @@ function UserDetail() {
                 <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 border-t-4 border-t-brandMint">
                   <div className="flex items-center justify-between mb-4">
                     <h3 className="font-bold text-white uppercase tracking-wider text-sm flex items-center gap-2">
-                      <Briefcase size={16} className="text-brandMint" /> Operative Dossier
+                      <Briefcase size={16} className="text-brandMint" /> Driver Profile
                     </h3>
                     <div className={`flex items-center gap-2 text-xs font-bold px-2 py-1 rounded ${
                       user.driver.clearanceLevel === 'Verified' ? 'text-brandMint bg-brandMint/10' : 'text-amber-500 bg-amber-500/10'

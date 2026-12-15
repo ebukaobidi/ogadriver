@@ -28,7 +28,7 @@ function GeneralSettings() {
   const [settings, setSettings] = useState({
     siteName: 'OgaDriver',
     siteUrl: 'https://ogadriver.ng',
-    siteDescription: 'Nigeria\'s premier peer-to-peer operative directory and matchmaking platform.',
+    siteDescription: 'Nigeria\'s premier verified driver directory and matchmaking platform.',
     contactEmail: 'command@ogadriver.ng',
     supportEmail: 'sos@ogadriver.ng',
     contactPhone: '+234 800 123 4567',
@@ -536,7 +536,7 @@ function GeneralSettings() {
                 </div>
 
                 <div>
-                  <label className="block text-xs font-bold uppercase tracking-wider text-slate-500 mb-2">Weekly Chauffeur Hire Bonus (Points)</label>
+                  <label className="block text-xs font-bold uppercase tracking-wider text-slate-500 mb-2">Weekly Driver Hire Bonus (Points)</label>
                   <input
                     type="number"
                     name="weeklyHireBonusPoints"

@@ -55,10 +55,12 @@ class OgaCopilotService
         ];
 
         return [
-            'status' => 'active',
-            'ai_model' => 'OgaCopilot Neural Radar v2.4',
+            'status' => 'experimental',
+            'is_simulated' => true,
+            'mode' => 'experimental_static',
+            'ai_model' => 'OgaCopilot Static Reference (Experimental)',
             'hotspots' => $hotspots,
-            'fuel_economy_tip' => 'PMS currently ₦950/L at NNPC. Drive in Eco-Mode to save ₦3,500/day.',
+            'fuel_economy_tip' => 'PMS reference estimate ₦950/L. Check local station pricing.',
         ];
     }
 }

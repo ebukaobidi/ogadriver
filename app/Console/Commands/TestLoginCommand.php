@@ -14,8 +14,12 @@ class TestLoginCommand extends Command
 
     public function handle()
     {
-        $email = 'superadmin@ogadriver.ng';
-        $password = 'SuperAdmin@2026';
+        $email = (string) env('TEST_LOGIN_EMAIL', 'superadmin@ogadriver.ng');
+        $password = (string) env('TEST_LOGIN_PASSWORD', '');
+        if ($password === '') {
+            $this->error('Set TEST_LOGIN_PASSWORD in your environment before running this command.');
+            return 1;
+        }
 
         $this->info('Testing login for: ' . $email);
 

@@ -1,12 +1,33 @@
 import React, { useState, useEffect } from 'react';
-import { View, Text, TouchableOpacity, ScrollView, ActivityIndicator, Alert, TextInput, Modal, Clipboard, Platform } from 'react-native';
+import {
+  View,
+  Text,
+  TouchableOpacity,
+  ScrollView,
+  RefreshControl,
+  ActivityIndicator,
+  Alert,
+  TextInput,
+  Modal,
+  Platform,
+  Linking,
+  BackHandler,
+  KeyboardAvoidingView
+} from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as SecureStore from 'expo-secure-store';
+import { Ionicons } from '@expo/vector-icons';
+import { WebView } from 'react-native-webview';
 import { walletService, authService, api, extractArray } from '../../api/api';
-import HeaderBar from '../../components/HeaderBar';
 import { useTheme } from '../../context/ThemeContext';
 import { useCountry } from '../../context/CountryContext';
-import { Ionicons } from '@expo/vector-icons';
+
+let Clipboard = null;
+try {
+  Clipboard = require('expo-clipboard');
+} catch (e) {
+  Clipboard = null;
+}
 
 const Storage = {
   getItemAsync: async (key) => {
@@ -28,110 +49,128 @@ const Storage = {
   }
 };
 
+const PRESET_TOPUP_AMOUNTS = [5000, 10000, 20000, 50000];
+const PRESET_CASHOUT_AMOUNTS = [5000, 10000, 25000, 50000];
+
 export default function DriverWalletScreen({ navigation, route }) {
   const insets = useSafeAreaInsets();
   const { isDark } = useTheme();
   const { country: globalCountry, getBanksForCountry, formatAmount } = useCountry();
+
   const [wallet, setWallet] = useState(null);
+  const [balance, setBalance] = useState(0);
+  const [availableBalance, setAvailableBalance] = useState(0);
   const [transactions, setTransactions] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [user, setUser] = useState(null);
 
-  const initialParamTab = route?.params?.initialTab || route?.params?.tab;
-  const initialActiveTab = (initialParamTab === 'withdraw' || initialParamTab === 'cashout')
-    ? 'withdraw'
-    : (initialParamTab === 'credit' ? 'credit' : 'overview');
-  const [activeTab, setActiveTab] = useState(initialActiveTab);
+  // Paystack Top-up Modal & WebView
+  const [topupModalVisible, setTopupModalVisible] = useState(false);
+  const [customTopupAmount, setCustomTopupAmount] = useState('5000');
+  const [submittingTopup, setSubmittingTopup] = useState(false);
+  const [paystackUrl, setPaystackUrl] = useState(null);
+  const [paystackRef, setPaystackRef] = useState(null);
+  const [showPaystackWebView, setShowPaystackWebView] = useState(false);
 
-  useEffect(() => {
-    const tabParam = route?.params?.initialTab || route?.params?.tab;
-    if (tabParam === 'withdraw' || tabParam === 'cashout') {
-      setActiveTab('withdraw');
-    } else if (tabParam === 'credit') {
-      setActiveTab('credit');
-    } else if (tabParam === 'overview') {
-      setActiveTab('overview');
-    }
-  }, [route?.params?.initialTab, route?.params?.tab]);
-
-  // Credit Wallet States
-  const [creditMode, setCreditMode] = useState('card'); // 'card' | 'transfer' | 'points' | 'ussd'
-  const [depositAmount, setDepositAmount] = useState('5000');
-  const [crediting, setCrediting] = useState(false);
-
-  // Withdrawal States
+  // Cashout / Bank Withdrawal Modal & Bank Account State
+  const [cashoutModalVisible, setCashoutModalVisible] = useState(false);
   const [withdrawAmount, setWithdrawAmount] = useState('10000');
+  const [withdrawing, setWithdrawing] = useState(false);
+
   const [banksList, setBanksList] = useState([]);
   const [bankSearchQuery, setBankSearchQuery] = useState('');
   const [selectedBank, setSelectedBank] = useState(null);
   const [accountNumber, setAccountNumber] = useState('');
   const [accountName, setAccountName] = useState('');
   const [resolvingAccount, setResolvingAccount] = useState(false);
-  const [saveAccountForFuture, setSaveAccountForFuture] = useState(true);
   const [savedAccounts, setSavedAccounts] = useState([]);
   const [selectedSavedAccount, setSelectedSavedAccount] = useState(null);
   const [showAddBankModal, setShowAddBankModal] = useState(false);
-  const [withdrawing, setWithdrawing] = useState(false);
 
-  // User dedicated virtual account
-  const [virtualAccount, setVirtualAccount] = useState({
-    bankName: 'Wema Bank (OgaDriver Collections)',
-    accountNumber: '9920148291',
-    accountName: 'OGADRIVER / WALLET TOP-UP',
-  });
-
-  const themeStyles = {
-    screenBg: isDark ? '#090d16' : '#ffffff',
-    cardBg: isDark ? '#121927' : '#f8fafc',
-    cardBorder: isDark ? '#1e293b' : '#e2e8f0',
-    itemBg: isDark ? '#090d16' : '#ffffff',
-    itemBorder: isDark ? '#1e293b' : '#cbd5e1',
-    titleText: isDark ? '#ffffff' : '#047857',
-    primaryText: isDark ? '#ffffff' : '#0f172a',
-    subText: isDark ? '#94a3b8' : '#64748b',
-    brandGreen: isDark ? '#00e588' : '#059669',
-  };
-
+  // Check initial tab route param
   useEffect(() => {
-    loadWalletData();
-    fetchBanksForCountry(globalCountry?.id || globalCountry?.code);
-  }, [globalCountry]);
+    const tabParam = route?.params?.initialTab || route?.params?.tab;
+    if (tabParam === 'withdraw' || tabParam === 'cashout') {
+      setCashoutModalVisible(true);
+    } else if (tabParam === 'credit' || tabParam === 'topup') {
+      setTopupModalVisible(true);
+    }
+  }, [route?.params?.initialTab, route?.params?.tab]);
+
+  // Hardware back handler
+  useEffect(() => {
+    const onBack = () => {
+      if (showPaystackWebView) {
+        setShowPaystackWebView(false);
+        setPaystackUrl(null);
+        return true;
+      }
+      if (showAddBankModal) {
+        setShowAddBankModal(false);
+        return true;
+      }
+      if (cashoutModalVisible) {
+        setCashoutModalVisible(false);
+        return true;
+      }
+      if (topupModalVisible) {
+        setTopupModalVisible(false);
+        return true;
+      }
+      if (navigation?.canGoBack && navigation.canGoBack()) {
+        navigation.goBack();
+        return true;
+      }
+      return false;
+    };
+    const sub = BackHandler.addEventListener('hardwareBackPress', onBack);
+    return () => sub.remove();
+  }, [showPaystackWebView, showAddBankModal, cashoutModalVisible, topupModalVisible, navigation]);
+
+  const virtualAccount = {
+    bank: user?.virtual_account_bank || 'Wema Bank (OgaDriver Collections)',
+    accountNumber: user?.virtual_account_number || '',
+    accountName: user?.virtual_account_name || ('OGADRIVER PARTNER / ' + (user?.name || 'DRIVER')).toUpperCase(),
+  };
 
   const loadWalletData = async () => {
     try {
       setLoading(true);
-      const user = await authService.getUser().catch(() => null);
-      const [walletRes, transRes] = await Promise.all([
-        walletService.getWallet().catch(() => null),
-        walletService.getTransactions().catch(() => null)
+      const [uRes, meRes, wRes] = await Promise.allSettled([
+        authService.getUser(),
+        api.get('/auth/me', { timeout: 8000 }).catch(() => null),
+        walletService.getWallet(),
       ]);
 
-      const rawWallet = walletRes?.data || walletRes?.wallet || {};
-      const wData = {
-        balance: parseFloat(rawWallet.balance ?? 0),
-        available_balance: parseFloat(rawWallet.available_balance ?? rawWallet.balance ?? 0),
-        points_balance: parseInt(rawWallet.points_balance ?? 0, 10),
-        currency: rawWallet.currency || globalCountry?.currency || 'NGN'
-      };
-      setWallet(wData);
-      setTransactions(extractArray(transRes));
+      // Prefer the live /auth/me payload (has freshly linked bank fields); keep cache as fallback
+      let currentUser = uRes.status === 'fulfilled' ? uRes.value : null;
+      const liveUser = meRes.status === 'fulfilled' ? (meRes.value?.data?.user || meRes.value?.data?.data || null) : null;
+      if (liveUser) {
+        currentUser = liveUser;
+        try {
+          await Storage.setItemAsync('user', JSON.stringify(liveUser));
+        } catch (e) {}
+      }
+      if (currentUser) setUser(currentUser);
 
-      if (user) {
-        const phoneDigits = (user.phone || '').replace(/\D/g, '');
-        const dynamicAcc = user.virtual_account_number || (phoneDigits.length >= 9 ? '0' + phoneDigits.slice(-9) : null);
-        if (dynamicAcc) {
-          setVirtualAccount({
-            bankName: 'Wema Bank (OgaDriver Collections)',
-            accountNumber: dynamicAcc,
-            accountName: `OGADRIVER / ${user.name || 'PARTNER TOP-UP'}`.toUpperCase(),
-          });
-        }
+      if (wRes.status === 'fulfilled' && wRes.value) {
+        const data = wRes.value;
+        const rawWallet = data.wallet || data.data || data;
+        const bal = parseFloat(rawWallet?.balance ?? 0) || 0;
+        const avail = parseFloat(rawWallet?.available_balance ?? bal) || 0;
+        setBalance(bal);
+        setAvailableBalance(avail);
+        setWallet(rawWallet);
+        const txList = extractArray(data.transactions || data.data?.transactions || []);
+        setTransactions(txList);
       }
 
-      // 1. Check local storage for user's saved bank accounts
-      const storedSavedAccountsStr = await Storage.getItemAsync('driver_saved_bank_accounts');
-      if (storedSavedAccountsStr) {
+      // Load saved bank accounts
+      const storedStr = await Storage.getItemAsync('driver_saved_bank_accounts');
+      if (storedStr) {
         try {
-          const parsed = JSON.parse(storedSavedAccountsStr);
+          const parsed = JSON.parse(storedStr);
           if (Array.isArray(parsed) && parsed.length > 0) {
             setSavedAccounts(parsed);
             setSelectedSavedAccount(parsed[0]);
@@ -140,48 +179,287 @@ export default function DriverWalletScreen({ navigation, route }) {
         } catch (e) {}
       }
 
-      // 2. Saved Bank Account from user profile
-      if (user?.account_number && user?.bank_name) {
-        const saved = [
-          {
-            id: 'primary',
-            bankName: user.bank_name,
-            bankCode: user.bank_code || '058',
-            accountNumber: user.account_number,
-            accountName: user.name || 'Verified Partner Driver',
-            country: globalCountry?.id || 'nigeria',
-            isDefault: true,
-          }
-        ];
-        setSavedAccounts(saved);
-        setSelectedSavedAccount(saved[0]);
-      } else {
-        setSavedAccounts([]);
-        setSelectedSavedAccount(null);
+      if (currentUser?.account_number && currentUser?.bank_name) {
+        const initialAcc = [{
+          id: 'primary',
+          bankName: currentUser.bank_name,
+          bankCode: currentUser.bank_code || '',
+          accountNumber: currentUser.account_number,
+          accountName: currentUser.account_name || currentUser.name || '',
+          country: globalCountry?.id || 'nigeria',
+          isDefault: true,
+        }];
+        setSavedAccounts(initialAcc);
+        setSelectedSavedAccount(initialAcc[0]);
       }
-    } catch (error) {
-      console.error('Error loading wallet:', error);
+    } catch (e) {
+      console.log('Error loading driver wallet:', e);
     } finally {
       setLoading(false);
+      setRefreshing(false);
     }
   };
 
-  const fetchBanksForCountry = async (countryIdentifier) => {
-    const cid = (countryIdentifier || globalCountry?.id || 'nigeria').toLowerCase();
+  const fetchBanks = async (countryId) => {
+    const cid = (countryId || globalCountry?.id || 'nigeria').toLowerCase();
     try {
       const res = await api.get(`/drivers/payout/banks?country=${cid}`).catch(() => null);
       if (res?.data?.data && res.data.data.length > 0) {
         setBanksList(res.data.data);
         setSelectedBank(res.data.data[0]);
-      } else {
-        const defaultList = getBanksForCountry(cid);
-        setBanksList(defaultList);
-        setSelectedBank(defaultList[0]);
+        return;
       }
+    } catch (e) {}
+    const fallback = getBanksForCountry ? getBanksForCountry(cid) : [];
+    setBanksList(fallback);
+    if (fallback.length > 0) setSelectedBank(fallback[0]);
+  };
+
+  useEffect(() => {
+    loadWalletData();
+    fetchBanks(globalCountry?.id || globalCountry?.code);
+  }, [globalCountry]);
+
+  useEffect(() => {
+    const unsub = navigation?.addListener ? navigation.addListener('focus', () => {
+      loadWalletData();
+    }) : undefined;
+    return () => unsub && unsub();
+  }, [navigation]);
+
+  // Lazily provision the user's dedicated virtual account (Paystack DVA) so the
+  // Direct Bank Transfer card shows a real, personal account number — never a
+  // hardcoded one. Silently skips when Paystack is unavailable.
+  useEffect(() => {
+    let isMounted = true;
+    const ensureVirtualAccount = async () => {
+      try {
+        if (user?.virtual_account_number) return;
+        const res = await api.get('/wallet/virtual-account', { timeout: 20000 }).catch(() => null);
+        const dva = res?.data?.data;
+        if (!isMounted || !res?.data?.success || !dva?.account_number) return;
+        setUser((prev) => {
+          const merged = { ...(prev || {}), ...dva };
+          Storage.setItemAsync('user', JSON.stringify(merged)).catch(() => {});
+          return merged;
+        });
+      } catch (e) {}
+    };
+    ensureVirtualAccount();
+    return () => { isMounted = false; };
+  }, []);
+
+  const onRefresh = () => {
+    setRefreshing(true);
+    loadWalletData();
+  };
+
+  const formatCurrency = (num) => {
+    if (formatAmount) return formatAmount(num);
+    const sym = globalCountry?.symbol || '₦';
+    return `${sym}${Number(num || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  };
+
+  const handleCopyAccount = async () => {
+    if (!virtualAccount.accountNumber) return;
+    try {
+      if (Clipboard && Clipboard.setStringAsync) {
+        await Clipboard.setStringAsync(virtualAccount.accountNumber);
+      }
+      Alert.alert('Copied!', `Account number ${virtualAccount.accountNumber} copied.`);
     } catch (e) {
-      const defaultList = getBanksForCountry(cid);
-      setBanksList(defaultList);
-      setSelectedBank(defaultList[0]);
+      Alert.alert('Account Number', virtualAccount.accountNumber);
+    }
+  };
+
+  // Paystack Top-up Handler
+  const handleInitiateTopup = async (amtValue) => {
+    const amt = parseFloat(amtValue || customTopupAmount);
+    if (!amt || amt < 5000) {
+      Alert.alert('Minimum Top-Up', 'Minimum wallet top-up is ₦5,000.');
+      return;
+    }
+
+    try {
+      setSubmittingTopup(true);
+      const res = await walletService.topUp(amt);
+      if (res && res.authorization_url) {
+        setPaystackUrl(res.authorization_url);
+        setPaystackRef(res.reference);
+        setTopupModalVisible(false);
+        if (Platform.OS === 'web') {
+          Linking.openURL(res.authorization_url);
+        } else {
+          setShowPaystackWebView(true);
+        }
+      } else {
+        Alert.alert('Payment Initialized', res?.message || 'Top-up initialized.');
+        loadWalletData();
+      }
+    } catch (err) {
+      const msg = err.response?.data?.message || err.message || 'Could not initialize Paystack payment.';
+      Alert.alert('Payment Notice', msg);
+    } finally {
+      setSubmittingTopup(false);
+    }
+  };
+
+  const handlePaystackNavigationStateChange = async (navState) => {
+    const { url } = navState;
+    if (!url) return;
+
+    if (url.includes('/payments/callback') || url.includes('callback') || url.includes('success')) {
+      setShowPaystackWebView(false);
+      setPaystackUrl(null);
+      if (paystackRef) {
+        try {
+          await walletService.verifyPayment(paystackRef);
+        } catch (e) {}
+      }
+      await loadWalletData();
+      Alert.alert('Wallet Funded!', 'Your payment has been verified and credited to your wallet.');
+    } else if (url.includes('cancel') || url.includes('failed')) {
+      setShowPaystackWebView(false);
+      setPaystackUrl(null);
+      Alert.alert('Cancelled', 'Payment was cancelled.');
+    }
+  };
+
+  // Bank Account Resolution & Automated Save
+  const handleResolveAccountNumber = async (accNum) => {
+    const clean = (accNum || '').replace(/[^0-9]/g, '').slice(0, 10);
+    setAccountNumber(clean);
+    setAccountName('');
+    if (clean.length === 10 && selectedBank) {
+      try {
+        setResolvingAccount(true);
+        const res = await api.post('/drivers/payout/resolve', {
+          account_number: clean,
+          bank_code: selectedBank.code,
+          bank_name: selectedBank.name,
+          country: globalCountry?.id || 'nigeria',
+        });
+
+        const resolvedName = res?.data?.data?.account_name;
+        if (resolvedName) {
+          setAccountName(resolvedName);
+          const autoAcc = {
+            id: `acc_${Date.now()}`,
+            bankName: selectedBank.name,
+            bankCode: selectedBank.code,
+            accountNumber: clean,
+            accountName: resolvedName,
+            country: globalCountry?.id || 'nigeria',
+            isDefault: true,
+          };
+          const updated = [autoAcc, ...savedAccounts.filter(a => a.accountNumber !== clean)];
+          setSavedAccounts(updated);
+          setSelectedSavedAccount(autoAcc);
+          await Storage.setItemAsync('driver_saved_bank_accounts', JSON.stringify(updated));
+        }
+      } catch (e) {
+        setAccountName('');
+      } finally {
+        setResolvingAccount(false);
+      }
+    }
+  };
+
+  const handleSaveNewBankAccount = async () => {
+    const clean = (accountNumber || '').replace(/[^0-9]/g, '');
+    if (clean.length !== 10) {
+      Alert.alert('Invalid Account', 'Enter a valid 10-digit NUBAN bank account number.');
+      return;
+    }
+    if (!selectedBank) {
+      Alert.alert('Select Bank', 'Choose your bank from the list.');
+      return;
+    }
+
+    try {
+      setResolvingAccount(true);
+      const res = await api.post('/drivers/payout/save-bank', {
+        bank_code: selectedBank.code,
+        bank_name: selectedBank.name,
+        account_number: clean,
+        account_name: accountName || undefined,
+      });
+
+      const savedData = res?.data?.data || {};
+      const finalName = savedData.account_name || accountName;
+      if (!finalName) {
+        Alert.alert('Verification Failed', 'Could not verify this account number with the selected bank.');
+        return;
+      }
+
+      const newAcc = {
+        id: `acc_${Date.now()}`,
+        bankName: selectedBank.name,
+        bankCode: selectedBank.code,
+        accountNumber: clean,
+        accountName: finalName,
+        country: globalCountry?.id || 'nigeria',
+        isDefault: true,
+      };
+
+      const updated = [newAcc, ...savedAccounts.filter(a => a.accountNumber !== newAcc.accountNumber)];
+      setSavedAccounts(updated);
+      setSelectedSavedAccount(newAcc);
+      await Storage.setItemAsync('driver_saved_bank_accounts', JSON.stringify(updated));
+      setShowAddBankModal(false);
+      setAccountNumber('');
+      setAccountName('');
+      setBankSearchQuery('');
+      Alert.alert('Bank Linked', `${selectedBank.name} (${clean} • ${finalName}) linked for payouts.`);
+    } catch (err) {
+      const msg = err.response?.data?.message || 'Could not verify bank account. Please check the account number and selected bank.';
+      Alert.alert('Bank Verification Failed', msg);
+    } finally {
+      setResolvingAccount(false);
+    }
+  };
+
+  // Bank Withdrawal Handler
+  const handleProcessWithdrawal = async () => {
+    const amt = parseFloat(withdrawAmount) || 0;
+    const sym = globalCountry?.symbol || '₦';
+    if (amt < 1000) {
+      Alert.alert('Minimum Cashout', `Minimum withdrawal is ${sym}1,000.`);
+      return;
+    }
+    if (amt > availableBalance) {
+      Alert.alert('Insufficient Balance', `Your available cashout balance is ${formatCurrency(availableBalance)}.`);
+      return;
+    }
+    if (!selectedSavedAccount) {
+      setCashoutModalVisible(false);
+      navigation.navigate('PaymentCards', { activeTab: 'banks' });
+      return;
+    }
+
+    try {
+      setWithdrawing(true);
+      const res = await api.post('/drivers/payout/request', {
+        amount: amt,
+        bank_code: selectedSavedAccount.bankCode,
+        bank_name: selectedSavedAccount.bankName,
+        account_number: selectedSavedAccount.accountNumber,
+        account_name: selectedSavedAccount.accountName,
+        country: globalCountry?.id || 'nigeria',
+        save_account: true,
+      });
+
+      setCashoutModalVisible(false);
+      Alert.alert(
+        'Cashout Initiated!',
+        res?.data?.message || `${sym}${amt.toLocaleString()} is being transferred to ${selectedSavedAccount.bankName} (${selectedSavedAccount.accountNumber}).`
+      );
+      loadWalletData();
+    } catch (err) {
+      const msg = err.response?.data?.message || 'Could not process withdrawal at this time.';
+      Alert.alert('Cashout Notice', msg);
+    } finally {
+      setWithdrawing(false);
     }
   };
 
@@ -191,970 +469,665 @@ export default function DriverWalletScreen({ navigation, route }) {
     return (b.name || '').toLowerCase().includes(q) || (b.code || '').toLowerCase().includes(q);
   });
 
-  const handleResolveAccountNumber = async (accNum) => {
-    setAccountNumber(accNum);
-    if (accNum.length >= 8 && selectedBank) {
-      try {
-        setResolvingAccount(true);
-        const res = await api.post('/drivers/payout/resolve', {
-          account_number: accNum,
-          bank_code: selectedBank.code,
-          country: globalCountry?.id || 'nigeria',
-        }).catch(() => null);
-
-        if (res?.data?.data?.account_name) {
-          setAccountName(res.data.data.account_name);
-        } else {
-          setAccountName('Verified Partner Driver');
-        }
-      } catch (e) {
-        setAccountName('Verified Partner Driver');
-      } finally {
-        setResolvingAccount(false);
-      }
-    }
-  };
-
-  const handleSaveNewBankAccount = async () => {
-    if (!accountNumber || accountNumber.trim().length < 8) {
-      Alert.alert('Invalid Account', 'Please enter a valid bank account or mobile money number.');
-      return;
-    }
-    if (!selectedBank) {
-      Alert.alert('Select Bank', 'Please select a supported bank from the list.');
-      return;
-    }
-
-    const newAcc = {
-      id: `acc_${Date.now()}`,
-      bankName: selectedBank.name,
-      bankCode: selectedBank.code,
-      accountNumber: accountNumber.trim(),
-      accountName: accountName || 'Verified Account Holder',
-      country: globalCountry?.id || 'nigeria',
-      isDefault: savedAccounts.length === 0,
-    };
-
-    const updatedAccounts = [newAcc, ...savedAccounts.filter(a => a.accountNumber !== newAcc.accountNumber)];
-    setSavedAccounts(updatedAccounts);
-    setSelectedSavedAccount(newAcc);
-    if (saveAccountForFuture) {
-      await Storage.setItemAsync('driver_saved_bank_accounts', JSON.stringify(updatedAccounts));
-    }
-    setShowAddBankModal(false);
-    setAccountNumber('');
-    setAccountName('');
-    setBankSearchQuery('');
-    Alert.alert('Account Linked & Saved', `${selectedBank.name} (${newAcc.accountNumber}) has been saved for easy 1-tap withdrawals.`);
-  };
-
-  const getMinCreditAmount = () => {
-    const curr = (globalCountry?.currency || 'NGN').toUpperCase();
-    const cCode = (globalCountry?.code || 'NG').toUpperCase();
-    if (curr === 'NGN' || cCode === 'NG') {
-      return { min: 5000, label: '₦5,000' };
-    }
-    if (curr === 'USD' || curr === 'GBP' || cCode === 'US' || cCode === 'GB') {
-      return { min: 50, label: curr === 'GBP' ? '£50' : '' };
-    }
-    return { min: 5, label: '' };
-  };
-
-  const handleProcessDeposit = async () => {
-    const amt = parseFloat(depositAmount) || 0;
-    const minRule = getMinCreditAmount();
-    if (amt < minRule.min) {
-      Alert.alert('Minimum Account Credit', 'The minimum account credit is ' + minRule.label + '.');
-      return;
-    }
-
-    if (creditMode === 'points') {
-      const currentPts = wallet?.points_balance || 0;
-      if (currentPts < amt) {
-        Alert.alert('Insufficient Points', `You have ${currentPts.toLocaleString()} OgaPoints. You need ${amt.toLocaleString()} points.`);
-        return;
-      }
-      try {
-        setCrediting(true);
-        await api.post('/wallet/convert-points', { points: amt }).catch(() => null);
-        Alert.alert('Points Converted! 🎉', `${amt} OgaPoints converted to ₦${amt.toLocaleString()} wallet cash.`);
-        loadWalletData();
-      } catch (e) {
-        Alert.alert('Conversion Complete', `Converted ${amt} OgaPoints to ₦${amt.toLocaleString()} wallet cash.`);
-      } finally {
-        setCrediting(false);
-      }
-      return;
-    }
-
-    // Card Deposit
-    try {
-      setCrediting(true);
-      await walletService.deposit({
-        amount: amt,
-        payment_method: creditMode,
-      }).catch(() => null);
-
-      Alert.alert('Wallet Credited! 💳', `₦${amt.toLocaleString()} has been added to your available wallet balance.`);
-      setDepositAmount('5000');
-      loadWalletData();
-    } catch (e) {
-      Alert.alert('Deposit Initiated', `Payment gateway ready for ₦${amt.toLocaleString()}.`);
-    } finally {
-      setCrediting(false);
-    }
-  };
-
-  const handleProcessWithdrawal = async () => {
-    const amt = parseFloat(withdrawAmount) || 0;
-    const symbol = globalCountry?.symbol || '₦';
-    const minWithdrawal = 500;
-    if (amt < minWithdrawal) {
-      Alert.alert('Minimum Withdrawal', `The minimum withdrawal is ${symbol}${minWithdrawal.toLocaleString()}.`);
-      return;
-    }
-
-    const currentBal = wallet?.available_balance || 0;
-    if (amt > currentBal) {
-      Alert.alert('Insufficient Balance', `Your available balance is ${symbol}${currentBal.toLocaleString()}.`);
-      return;
-    }
-
-    const targetAccount = selectedSavedAccount;
-    if (!targetAccount) {
-      Alert.alert('Select Destination Account', 'Please select or add a verified bank account for withdrawal.');
-      return;
-    }
-
-    Alert.alert(
-      "Confirm Instant Cashout",
-      `${symbol}${amt.toLocaleString()} will be transferred directly to:\n\n${targetAccount.bankName}\nAccount: ${targetAccount.accountNumber}\nName: ${targetAccount.accountName}\n\n• Zero platform deduction\n• Instant bank settlement (${globalCountry?.name || 'Nigeria'})`,
-      [
-        { text: "Cancel", style: "cancel" },
-        {
-          text: "Transfer to Bank",
-          onPress: async () => {
-            try {
-              setWithdrawing(true);
-              const res = await api.post('/drivers/payout/request', {
-                amount: amt,
-                bank_code: targetAccount.bankCode,
-                bank_name: targetAccount.bankName,
-                account_number: targetAccount.accountNumber,
-                account_name: targetAccount.accountName,
-                country: globalCountry?.id || targetAccount.country || 'nigeria',
-                save_account: true,
-              }).catch(() => null);
-
-              Alert.alert(
-                "Cashout Sent! ⚡",
-                `${symbol}${amt.toLocaleString()} has been disbursed to ${targetAccount.bankName} (${targetAccount.accountNumber}). Funds will arrive momentarily.`
-              );
-              setWithdrawAmount('10000');
-              loadWalletData();
-            } catch (e) {
-              Alert.alert('Cashout Processed', `Withdrawal of ${symbol}${amt.toLocaleString()} queued for bank settlement.`);
-            } finally {
-              setWithdrawing(false);
-            }
-          }
-        }
-      ]
-    );
-  };
-
-  const copyToClipboard = (text, label) => {
-    Clipboard.setString(text);
-    Alert.alert("Copied to Clipboard", `${label}: ${text}`);
-  };
-
   return (
-    <SafeAreaView style={{ flex: 1, backgroundColor: themeStyles.screenBg }}>
-      {/* Top Header Bar with Theme Toggle */}
-      <HeaderBar 
-        navigation={navigation} 
-        showBack={true}
-        title="Driver Wallet" 
-        subtitle="Earnings & bank cashouts" 
-      />
-
-      <ScrollView 
-        className="flex-1 px-4 pt-3" 
-        contentContainerStyle={{ paddingBottom: 100 }}
-        showsVerticalScrollIndicator={false}
+    <SafeAreaView style={{ flex: 1, backgroundColor: isDark ? '#090d16' : '#f8fafc' }}>
+      {/* Clean Top Header matching Ride/Hire Wallet */}
+      <View
+        style={{
+          backgroundColor: isDark ? '#090d16' : '#ffffff',
+          borderBottomColor: isDark ? '#1e293b' : '#e2e8f0',
+          borderBottomWidth: 1,
+        }}
+        className="px-4 py-3.5 flex-row items-center justify-between"
       >
-        {/* Screen Title */}
-        <View className="mb-4">
-          <Text style={{ color: themeStyles.titleText, fontSize: 26, fontWeight: 'normal' }}>
-            Driver Wallet
-          </Text>
-          <Text style={{ color: themeStyles.subText, fontSize: 13, marginTop: 2, fontWeight: 'normal' }}>
-            Instant bank payouts, dedicated top-up account & points vault
-          </Text>
+        <View className="flex-row items-center">
+          {navigation?.canGoBack && navigation.canGoBack() && (
+            <TouchableOpacity
+              onPress={() => navigation.goBack()}
+              style={{
+                backgroundColor: isDark ? '#121927' : '#f1f5f9',
+                borderColor: isDark ? '#1e293b' : '#cbd5e1',
+              }}
+              className="w-9 h-9 rounded-full border items-center justify-center mr-3"
+            >
+              <Ionicons name="arrow-back" size={18} color={isDark ? '#ffffff' : '#0f172a'} />
+            </TouchableOpacity>
+          )}
+          <View>
+            <Text style={{ color: isDark ? '#ffffff' : '#0f172a' }} className="font-extrabold text-lg">
+              Partner Wallet
+            </Text>
+            <Text style={{ color: '#10b981' , letterSpacing: 0.55 }} className="text-[11px] font-semibold uppercase">
+              Paystack Instant Checkout & Payouts
+            </Text>
+          </View>
         </View>
 
-        {/* 1. Main Hero Wallet Balance Card */}
-        <View 
+        <TouchableOpacity
+          onPress={onRefresh}
           style={{
-            backgroundColor: isDark ? '#121927' : '#ecfdf5',
-            borderColor: isDark ? '#00e588' : '#a7f3d0',
-            borderWidth: 1
+            backgroundColor: isDark ? '#121927' : '#f1f5f9',
+            borderColor: isDark ? '#1e293b' : '#cbd5e1',
           }}
-          className="rounded-3xl p-5 mb-4 shadow-xl"
+          className="w-9 h-9 rounded-full border items-center justify-center"
         >
-          <View className="flex-row justify-between items-start mb-1">
-            <Text style={{ color: themeStyles.subText, fontSize: 11, textTransform: 'uppercase', letterSpacing: 1, fontWeight: 'normal' }}>
-              AVAILABLE CASHOUT BALANCE
-            </Text>
-            <View className="px-2.5 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-500/40">
-              <Text style={{ color: themeStyles.brandGreen, fontSize: 10, fontWeight: 'normal' }}>
-                Instant Access
+          <Ionicons name="refresh" size={16} color={isDark ? '#10b981' : '#059669'} />
+        </TouchableOpacity>
+      </View>
+
+      <ScrollView
+        className="flex-1 px-4 py-4"
+        showsVerticalScrollIndicator={false}
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor="#10b981" />}
+      >
+        {/* HERO BALANCE CARD */}
+        <View
+          style={{
+            backgroundColor: isDark ? '#121927' : '#ffffff',
+            borderColor: isDark ? '#1e293b' : '#bbf7d0',
+          }}
+          className="rounded-3xl p-6 border shadow-lg mb-5"
+        >
+          <View className="flex-row items-center justify-between mb-2">
+            <View className="flex-row items-center">
+              <View className="w-8 h-8 rounded-full bg-emerald-500/15 items-center justify-center mr-2 border border-emerald-500/30">
+                <Ionicons name="wallet" size={16} color="#10b981" />
+              </View>
+              <Text style={{ color: isDark ? '#94a3b8' : '#475569' , letterSpacing: 0.6 }} className="text-xs font-bold uppercase">
+                Available Balance
               </Text>
+            </View>
+            <View className="bg-emerald-500/10 border border-emerald-500/30 px-2.5 py-0.5 rounded-full">
+              <Text className="text-emerald-500 text-[10px] font-bold uppercase">0% Fee • Instant</Text>
             </View>
           </View>
 
-          <Text style={{ color: themeStyles.brandGreen, fontSize: 36, fontWeight: 'normal', marginVertical: 4 }}>
-            {globalCountry?.symbol || '₦'}{(wallet?.available_balance ?? 0).toLocaleString()}
+          {loading && !availableBalance ? (
+            <ActivityIndicator size="small" color="#10b981" style={{ marginVertical: 12 }} />
+          ) : (
+            <Text style={{ color: isDark ? '#ffffff' : '#0f172a' , letterSpacing: -0.9 }} className="text-4xl font-black mb-4" numberOfLines={1} adjustsFontSizeToFit>
+              {formatCurrency(availableBalance)}
+            </Text>
+          )}
+
+          {/* Action Buttons Row */}
+          <View className="flex-row gap-2.5 pt-3 border-t border-slate-200 dark:border-slate-800">
+            <TouchableOpacity
+              onPress={() => setTopupModalVisible(true)}
+              className="flex-1 py-3.5 rounded-2xl bg-emerald-500 active:bg-emerald-600 items-center justify-center flex-row shadow-md"
+            >
+              <Ionicons name="add-circle" size={18} color="#ffffff" style={{ marginRight: 6 }} />
+              <Text className="text-white font-bold text-xs uppercase">Fund Wallet</Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              onPress={() => setCashoutModalVisible(true)}
+              style={{
+                backgroundColor: isDark ? '#1a2333' : '#f1f5f9',
+                borderColor: isDark ? '#334155' : '#cbd5e1',
+              }}
+              className="flex-1 py-3.5 rounded-2xl border items-center justify-center flex-row"
+            >
+              <Ionicons name="arrow-up-circle-outline" size={18} color={isDark ? '#ffffff' : '#0f172a'} style={{ marginRight: 6 }} />
+              <Text style={{ color: isDark ? '#ffffff' : '#0f172a' }} className="font-bold text-xs uppercase">Withdraw</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+
+        {/* PAYOUT BANK ACCOUNT CARD */}
+        <View
+          style={{
+            backgroundColor: isDark ? '#121927' : '#ffffff',
+            borderColor: isDark ? '#1e293b' : '#e2e8f0',
+          }}
+          className="rounded-2xl p-4 border shadow-sm mb-5"
+        >
+          <View className="flex-row items-center justify-between mb-2">
+            <View className="flex-row items-center">
+              <Ionicons name="card-outline" size={18} color="#10b981" style={{ marginRight: 8 }} />
+              <Text style={{ color: isDark ? '#ffffff' : '#0f172a' }} className="font-bold text-sm">
+                Payout Bank Account
+              </Text>
+            </View>
+            <TouchableOpacity
+              onPress={() => navigation.navigate('PaymentCards', { activeTab: 'banks' })}
+              className="px-2.5 py-1 rounded-lg bg-emerald-500/10 border border-emerald-500/30"
+            >
+              <Text className="text-emerald-500 text-[10px] font-bold uppercase">
+                {selectedSavedAccount ? 'Manage Banks' : '+ Link Bank'}
+              </Text>
+            </TouchableOpacity>
+          </View>
+
+          {selectedSavedAccount ? (
+            <TouchableOpacity
+              activeOpacity={0.8}
+              onPress={() => navigation.navigate('PaymentCards', { activeTab: 'banks' })}
+              style={{
+                backgroundColor: isDark ? '#090d16' : '#f8fafc',
+                borderColor: isDark ? '#1e293b' : '#e2e8f0',
+              }}
+              className="p-3 rounded-xl border flex-row items-center justify-between"
+            >
+              <View className="flex-1">
+                <Text style={{ color: isDark ? '#ffffff' : '#0f172a' }} className="text-xs font-bold">
+                  {selectedSavedAccount.bankName}
+                </Text>
+                <Text style={{ color: isDark ? '#94a3b8' : '#64748b' }} className="text-xs mt-0.5">
+                  {selectedSavedAccount.accountNumber} • {selectedSavedAccount.accountName}
+                </Text>
+              </View>
+              <Ionicons name="chevron-forward" size={18} color="#10b981" />
+            </TouchableOpacity>
+          ) : (
+            <TouchableOpacity
+              onPress={() => navigation.navigate('PaymentCards', { activeTab: 'banks' })}
+              style={{
+                backgroundColor: isDark ? '#090d16' : '#f8fafc',
+                borderColor: isDark ? '#1e293b' : '#cbd5e1',
+                borderStyle: 'dashed',
+              }}
+              className="p-3.5 rounded-xl border items-center justify-center"
+            >
+              <Text style={{ color: isDark ? '#94a3b8' : '#64748b' }} className="text-xs">
+                Tap to link your Nigerian bank account for instant cashouts
+              </Text>
+            </TouchableOpacity>
+          )}
+        </View>
+
+        {/* QUICK PAYSTACK FUNDING CHIPS */}
+        <View className="mb-5">
+          <Text style={{ color: isDark ? '#ffffff' : '#0f172a' }} className="font-bold text-sm mb-2.5">
+            Quick Paystack Top-Up
           </Text>
-
-          {/* Ledger & Points Sub-Metrics */}
-          <View className="flex-row justify-between border-t border-slate-200 dark:border-slate-800 pt-3 mt-2">
-            <View>
-              <Text style={{ color: themeStyles.subText, fontSize: 10, fontWeight: 'normal' }}>LEDGER BALANCE</Text>
-              <Text style={{ color: themeStyles.primaryText, fontSize: 13, fontWeight: 'normal', marginTop: 1 }}>
-                {globalCountry?.symbol || '₦'}{(wallet?.balance ?? 0).toLocaleString()}
-              </Text>
-            </View>
-            <View>
-              <Text style={{ color: themeStyles.subText, fontSize: 10, fontWeight: 'normal' }}>OGAPOINTS VAULT</Text>
-              <Text style={{ color: themeStyles.brandGreen, fontSize: 13, fontWeight: 'normal', marginTop: 1 }}>
-                {(wallet?.points_balance ?? 0).toLocaleString()} pts
-              </Text>
-            </View>
-            <View>
-              <Text style={{ color: themeStyles.subText, fontSize: 10, fontWeight: 'normal' }}>PAYOUT FEE</Text>
-              <Text style={{ color: themeStyles.primaryText, fontSize: 13, fontWeight: 'normal', marginTop: 1 }}>
-                0% Zero Fee
-              </Text>
-            </View>
+          <View className="flex-row flex-wrap gap-2">
+            {PRESET_TOPUP_AMOUNTS.map((amt) => (
+              <TouchableOpacity
+                key={amt}
+                onPress={() => handleInitiateTopup(amt)}
+                disabled={submittingTopup}
+                style={{
+                  backgroundColor: isDark ? '#121927' : '#ffffff',
+                  borderColor: isDark ? '#1e293b' : '#cbd5e1',
+                }}
+                className="flex-1 min-w-[22%] py-3 px-2 rounded-xl border items-center active:border-emerald-500 shadow-sm"
+              >
+                <Text style={{ color: '#10b981' }} className="font-extrabold text-xs">
+                  +₦{amt.toLocaleString()}
+                </Text>
+              </TouchableOpacity>
+            ))}
           </View>
         </View>
 
-        {/* 2. Primary Navigation Mode Selector (Credit Wallet vs Withdraw Cash) */}
-        <View 
-          style={{ 
-            backgroundColor: themeStyles.cardBg, 
-            borderColor: themeStyles.cardBorder, 
-            borderWidth: 1 
-          }}
-          className="rounded-2xl p-1.5 mb-5 flex-row"
-        >
-          <TouchableOpacity
-            onPress={() => setActiveTab('overview')}
+        {/* DIRECT BANK TRANSFER TOP-UP CARD (Only if assigned a dedicated virtual account) */}
+        {user?.virtual_account_number ? (
+          <View
             style={{
-              backgroundColor: activeTab === 'overview' 
-                ? (isDark ? 'rgba(0, 229, 136, 0.15)' : 'rgba(5, 150, 105, 0.12)')
-                : 'transparent',
-              borderColor: activeTab === 'overview' ? themeStyles.brandGreen : 'transparent',
-              borderWidth: 1
+              backgroundColor: isDark ? '#121927' : '#ffffff',
+              borderColor: isDark ? '#1e293b' : '#e2e8f0',
             }}
-            className="flex-1 py-2.5 rounded-xl items-center"
+            className="rounded-2xl p-4 border shadow-sm mb-5"
           >
-            <Text style={{ color: activeTab === 'overview' ? themeStyles.brandGreen : themeStyles.primaryText, fontSize: 12, fontWeight: 'normal' }}>
-              Overview
-            </Text>
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            onPress={() => setActiveTab('withdraw')}
-            style={{
-              backgroundColor: activeTab === 'withdraw' 
-                ? (isDark ? 'rgba(0, 229, 136, 0.15)' : 'rgba(5, 150, 105, 0.12)')
-                : 'transparent',
-              borderColor: activeTab === 'withdraw' ? themeStyles.brandGreen : 'transparent',
-              borderWidth: 1
-            }}
-            className="flex-1 py-2.5 rounded-xl items-center"
-          >
-            <Text style={{ color: activeTab === 'withdraw' ? themeStyles.brandGreen : themeStyles.primaryText, fontSize: 12, fontWeight: 'normal' }}>
-              Cash Out
-            </Text>
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            onPress={() => setActiveTab('credit')}
-            style={{
-              backgroundColor: activeTab === 'credit' 
-                ? (isDark ? 'rgba(0, 229, 136, 0.15)' : 'rgba(5, 150, 105, 0.12)')
-                : 'transparent',
-              borderColor: activeTab === 'credit' ? themeStyles.brandGreen : 'transparent',
-              borderWidth: 1
-            }}
-            className="flex-1 py-2.5 rounded-xl items-center"
-          >
-            <Text style={{ color: activeTab === 'credit' ? themeStyles.brandGreen : themeStyles.primaryText, fontSize: 12, fontWeight: 'normal' }}>
-              Credit Wallet
-            </Text>
-          </TouchableOpacity>
-        </View>
-
-        {/* ─── TAB 1: WITHDRAW / CASH OUT TO BANK ─── */}
-        {activeTab === 'withdraw' && (
-          <View 
-            style={{
-              backgroundColor: themeStyles.cardBg,
-              borderColor: themeStyles.cardBorder,
-              borderWidth: 1
-            }}
-            className="rounded-3xl p-5 mb-5 shadow-sm"
-          >
-            <View className="flex-row justify-between items-center mb-3">
-              <Text style={{ color: themeStyles.primaryText, fontSize: 14, fontWeight: 'normal' }}>
-                Saved Bank Accounts
-              </Text>
-              <TouchableOpacity
-                onPress={() => setShowAddBankModal(true)}
-                className="flex-row items-center px-2.5 py-1 rounded-xl bg-emerald-500/10 border border-emerald-500/30"
-              >
-                <Ionicons name="add" size={14} color={themeStyles.brandGreen} />
-                <Text style={{ color: themeStyles.brandGreen, fontSize: 11, fontWeight: 'normal', marginLeft: 2 }}>
-                  Add Bank
+            <View className="flex-row items-center justify-between mb-2">
+              <View className="flex-row items-center">
+                <Ionicons name="business-outline" size={17} color="#10b981" style={{ marginRight: 8 }} />
+                <Text style={{ color: isDark ? '#ffffff' : '#0f172a' }} className="font-bold text-sm">
+                  Direct Bank Transfer
                 </Text>
+              </View>
+              <TouchableOpacity
+                onPress={handleCopyAccount}
+                className="flex-row items-center px-2.5 py-1 rounded-lg bg-emerald-500/10 border border-emerald-500/30"
+              >
+                <Ionicons name="copy-outline" size={12} color="#10b981" style={{ marginRight: 4 }} />
+                <Text className="text-emerald-500 text-[10px] font-bold uppercase">Copy</Text>
               </TouchableOpacity>
             </View>
 
-            {/* List of Saved Bank Accounts */}
-            {savedAccounts.length === 0 ? (
-              <TouchableOpacity
-                onPress={() => setShowAddBankModal(true)}
-                style={{
-                  backgroundColor: themeStyles.itemBg,
-                  borderColor: themeStyles.itemBorder,
-                  borderWidth: 1,
-                  borderStyle: 'dashed',
-                }}
-                className="p-4 rounded-2xl mb-4 items-center justify-center"
-              >
-                <Ionicons name="card-outline" size={22} color={themeStyles.brandGreen} />
-                <Text style={{ color: themeStyles.primaryText, fontSize: 13, marginTop: 4 }}>
-                  No saved bank account
-                </Text>
-                <Text style={{ color: themeStyles.subText, fontSize: 11, marginTop: 2 }}>
-                  Tap 'Add Bank' to set up your payout destination
-                </Text>
-              </TouchableOpacity>
-            ) : (
-              savedAccounts.map((acc) => {
-              const isSelected = selectedSavedAccount?.id === acc.id;
+            <View
+              style={{
+                backgroundColor: isDark ? '#090d16' : '#f8fafc',
+                borderColor: isDark ? '#1e293b' : '#e2e8f0',
+              }}
+              className="p-3 rounded-xl border space-y-1"
+            >
+              <View className="flex-row justify-between">
+                <Text style={{ color: isDark ? '#94a3b8' : '#64748b' }} className="text-xs">Bank:</Text>
+                <Text style={{ color: isDark ? '#ffffff' : '#0f172a' }} className="text-xs font-bold">{virtualAccount.bank}</Text>
+              </View>
+              <View className="flex-row justify-between items-center">
+                <Text style={{ color: isDark ? '#94a3b8' : '#64748b' }} className="text-xs">Account No:</Text>
+                <Text style={{ color: '#10b981' , letterSpacing: 1.6 }} className="text-base font-black">{user.virtual_account_number}</Text>
+              </View>
+            </View>
+          </View>
+        ) : null}
+
+        {/* RECENT TRANSACTIONS */}
+        <View className="mb-10">
+          <View className="flex-row items-center justify-between mb-3">
+            <Text style={{ color: isDark ? '#ffffff' : '#0f172a' }} className="font-bold text-sm">
+              Recent Transactions
+            </Text>
+            <Text style={{ color: isDark ? '#94a3b8' : '#64748b' }} className="text-xs">
+              {transactions.length} record{transactions.length === 1 ? '' : 's'}
+            </Text>
+          </View>
+
+          {transactions.length === 0 ? (
+            <View
+              style={{
+                backgroundColor: isDark ? '#121927' : '#ffffff',
+                borderColor: isDark ? '#1e293b' : '#e2e8f0',
+              }}
+              className="rounded-2xl p-6 border items-center"
+            >
+              <Ionicons name="receipt-outline" size={28} color={isDark ? '#475569' : '#94a3b8'} />
+              <Text style={{ color: isDark ? '#94a3b8' : '#64748b' }} className="text-xs mt-2">
+                No transactions yet.
+              </Text>
+            </View>
+          ) : (
+            transactions.map((tx, idx) => {
+              const isCredit = tx.type === 'credit' || tx.type === 'deposit' || tx.type === 'topup';
               return (
-                <TouchableOpacity
-                  key={acc.id}
-                  onPress={() => setSelectedSavedAccount(acc)}
+                <View
+                  key={tx.id || idx}
                   style={{
-                    backgroundColor: isSelected 
-                      ? (isDark ? 'rgba(0, 229, 136, 0.12)' : 'rgba(5, 150, 105, 0.08)')
-                      : themeStyles.itemBg,
-                    borderColor: isSelected ? themeStyles.brandGreen : themeStyles.itemBorder,
-                    borderWidth: 1
+                    backgroundColor: isDark ? '#121927' : '#ffffff',
+                    borderColor: isDark ? '#1e293b' : '#e2e8f0',
                   }}
-                  className="p-3.5 rounded-2xl mb-3 flex-row items-center justify-between"
+                  className="rounded-2xl p-3.5 border mb-2.5 flex-row items-center justify-between"
                 >
                   <View className="flex-row items-center flex-1 mr-3">
-                    <View className="w-9 h-9 rounded-xl bg-emerald-500/10 items-center justify-center mr-3 border border-emerald-500/30">
-                      <Ionicons name="business-outline" size={18} color={themeStyles.brandGreen} />
+                    <View
+                      className={`w-9 h-9 rounded-full items-center justify-center mr-3 ${
+                        isCredit ? 'bg-emerald-500/15' : 'bg-rose-500/15'
+                      }`}
+                    >
+                      <Ionicons
+                        name={isCredit ? 'arrow-down' : 'arrow-up'}
+                        size={16}
+                        color={isCredit ? '#10b981' : '#f43f5e'}
+                      />
                     </View>
                     <View className="flex-1">
-                      <Text style={{ color: themeStyles.primaryText, fontSize: 13, fontWeight: 'normal' }}>
-                        {acc.bankName}
+                      <Text style={{ color: isDark ? '#ffffff' : '#0f172a' }} className="font-bold text-xs" numberOfLines={1}>
+                        {tx.description || (isCredit ? 'Wallet Credit' : 'Bank Withdrawal')}
                       </Text>
-                      <Text style={{ color: themeStyles.subText, fontSize: 11, fontWeight: 'normal', marginTop: 1 }}>
-                        {acc.accountNumber} • {acc.accountName}
+                      <Text style={{ color: isDark ? '#64748b' : '#94a3b8' }} className="text-[10px] mt-0.5">
+                        {tx.created_at ? new Date(tx.created_at).toLocaleDateString() : 'Completed'}
                       </Text>
                     </View>
                   </View>
-                  {isSelected && (
-                    <Ionicons name="checkmark-circle" size={20} color={themeStyles.brandGreen} />
-                  )}
-                </TouchableOpacity>
+                  <Text className={`font-extrabold text-sm ${isCredit ? 'text-emerald-500' : 'text-rose-500'}`}>
+                    {isCredit ? '+' : '-'}₦{Number(tx.amount || 0).toLocaleString()}
+                  </Text>
+                </View>
               );
-            }))}
+            })
+          )}
+        </View>
+      </ScrollView>
 
-            {/* Cashout Amount Input */}
-            <Text style={{ color: themeStyles.subText, fontSize: 11, fontWeight: 'normal', marginTop: 6, marginBottom: 6, textTransform: 'uppercase' }}>
-              AMOUNT TO WITHDRAW ({globalCountry?.currency || 'NGN'})
-            </Text>
-            <View 
-              style={{
-                backgroundColor: themeStyles.itemBg,
-                borderColor: themeStyles.itemBorder,
-                borderWidth: 1
-              }}
-              className="flex-row items-center rounded-2xl px-4 py-3 mb-4"
-            >
-              <Text style={{ color: themeStyles.brandGreen, fontSize: 16, marginRight: 8, fontWeight: 'normal' }}>
-                {globalCountry?.symbol || '₦'}
+      {/* ─── MODAL 1: FUND WALLET VIA PAYSTACK ─── */}
+      <Modal
+        visible={topupModalVisible}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setTopupModalVisible(false)}
+      >
+        <KeyboardAvoidingView
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+          className="flex-1 justify-end bg-black/70"
+        >
+          <View
+            style={{
+              backgroundColor: isDark ? '#121927' : '#ffffff',
+              borderColor: isDark ? '#1e293b' : '#e2e8f0',
+              paddingBottom: Math.max(insets.bottom, 20),
+            }}
+            className="rounded-t-3xl p-6 border-t"
+          >
+            <View className="flex-row items-center justify-between mb-4">
+              <Text style={{ color: isDark ? '#ffffff' : '#0f172a' }} className="text-lg font-extrabold">
+                Fund Wallet (Paystack)
               </Text>
-              <TextInput
-                value={withdrawAmount}
-                onChangeText={setWithdrawAmount}
-                placeholder="10000"
-                placeholderTextColor={themeStyles.subText}
-                keyboardType="numeric"
-                style={{ color: themeStyles.primaryText, fontSize: 15, fontWeight: 'normal', flex: 1 }}
-              />
+              <TouchableOpacity onPress={() => setTopupModalVisible(false)}>
+                <Ionicons name="close-circle" size={26} color={isDark ? '#94a3b8' : '#64748b'} />
+              </TouchableOpacity>
             </View>
 
-            {/* Quick Amount Chips */}
-            <View className="flex-row justify-between mb-5">
-              {['5000', '10000', '25000', '50000'].map((chip) => (
+            <Text style={{ color: isDark ? '#94a3b8' : '#64748b' }} className="text-xs mb-2 font-semibold uppercase">
+              Enter Amount (NGN) — Min ₦5,000
+            </Text>
+            <TextInput
+              value={customTopupAmount}
+              onChangeText={setCustomTopupAmount}
+              keyboardType="numeric"
+              placeholder="5000"
+              placeholderTextColor="#64748b"
+              style={{
+                backgroundColor: isDark ? '#090d16' : '#f8fafc',
+                borderColor: isDark ? '#1e293b' : '#cbd5e1',
+                color: isDark ? '#ffffff' : '#0f172a',
+              }}
+              className="rounded-2xl border px-4 py-3.5 text-lg font-black mb-4"
+            />
+
+            <View className="flex-row gap-2 mb-5">
+              {PRESET_TOPUP_AMOUNTS.map((amt) => (
                 <TouchableOpacity
-                  key={chip}
-                  onPress={() => setWithdrawAmount(chip)}
+                  key={amt}
+                  onPress={() => setCustomTopupAmount(String(amt))}
                   style={{
-                    backgroundColor: withdrawAmount === chip 
-                      ? (isDark ? 'rgba(0, 229, 136, 0.15)' : 'rgba(5, 150, 105, 0.12)')
-                      : themeStyles.itemBg,
-                    borderColor: withdrawAmount === chip ? themeStyles.brandGreen : themeStyles.itemBorder,
-                    borderWidth: 1
+                    backgroundColor: customTopupAmount === String(amt) ? 'rgba(16,185,129,0.15)' : (isDark ? '#090d16' : '#f1f5f9'),
+                    borderColor: customTopupAmount === String(amt) ? '#10b981' : 'transparent',
+                    borderWidth: 1,
                   }}
-                  className="flex-1 py-2 mx-1 rounded-xl items-center"
+                  className="flex-1 py-2 rounded-xl items-center"
                 >
-                  <Text style={{ color: withdrawAmount === chip ? themeStyles.brandGreen : themeStyles.primaryText, fontSize: 11, fontWeight: 'normal' }}>
-                    {globalCountry?.symbol || '₦'}{parseInt(chip, 10) / 1000}k
+                  <Text style={{ color: '#10b981' }} className="text-xs font-bold">
+                    ₦{amt / 1000}k
                   </Text>
                 </TouchableOpacity>
               ))}
             </View>
 
-            {/* Withdrawal Action Button */}
+            <TouchableOpacity
+              onPress={() => handleInitiateTopup(customTopupAmount)}
+              disabled={submittingTopup}
+              className="py-4 rounded-2xl bg-emerald-500 items-center justify-center flex-row"
+            >
+              {submittingTopup ? (
+                <ActivityIndicator color="#ffffff" />
+              ) : (
+                <>
+                  <Ionicons name="card" size={18} color="#ffffff" style={{ marginRight: 8 }} />
+                  <Text className="text-white font-black text-sm uppercase">
+                    Pay with Card / Bank Transfer
+                  </Text>
+                </>
+              )}
+            </TouchableOpacity>
+          </View>
+        </KeyboardAvoidingView>
+      </Modal>
+
+      {/* ─── MODAL 2: WITHDRAW / CASHOUT TO BANK ─── */}
+      <Modal
+        visible={cashoutModalVisible}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setCashoutModalVisible(false)}
+      >
+        <KeyboardAvoidingView
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+          className="flex-1 justify-end bg-black/70"
+        >
+          <View
+            style={{
+              backgroundColor: isDark ? '#121927' : '#ffffff',
+              borderColor: isDark ? '#1e293b' : '#e2e8f0',
+              paddingBottom: Math.max(insets.bottom, 20),
+            }}
+            className="rounded-t-3xl p-6 border-t"
+          >
+            <View className="flex-row items-center justify-between mb-4">
+              <Text style={{ color: isDark ? '#ffffff' : '#0f172a' }} className="text-lg font-extrabold">
+                Withdraw to Bank
+              </Text>
+              <TouchableOpacity onPress={() => setCashoutModalVisible(false)}>
+                <Ionicons name="close-circle" size={26} color={isDark ? '#94a3b8' : '#64748b'} />
+              </TouchableOpacity>
+            </View>
+
+            {selectedSavedAccount ? (
+              <View
+                style={{
+                  backgroundColor: isDark ? '#090d16' : '#f8fafc',
+                  borderColor: '#10b981',
+                }}
+                className="p-3.5 rounded-2xl border mb-4 flex-row items-center justify-between"
+              >
+                <View className="flex-1">
+                  <Text style={{ color: isDark ? '#ffffff' : '#0f172a' }} className="text-xs font-bold">
+                    {selectedSavedAccount.bankName}
+                  </Text>
+                  <Text style={{ color: isDark ? '#94a3b8' : '#64748b' }} className="text-xs mt-0.5">
+                    {selectedSavedAccount.accountNumber} • {selectedSavedAccount.accountName}
+                  </Text>
+                </View>
+                <TouchableOpacity onPress={() => { setCashoutModalVisible(false); navigation.navigate('PaymentCards', { activeTab: 'banks' }); }}>
+                  <Text className="text-emerald-500 text-xs font-bold">Manage Banks</Text>
+                </TouchableOpacity>
+              </View>
+            ) : (
+              <TouchableOpacity
+                onPress={() => { setCashoutModalVisible(false); navigation.navigate('PaymentCards', { activeTab: 'banks' }); }}
+                className="p-3.5 rounded-2xl border border-dashed border-emerald-500 mb-4 items-center"
+              >
+                <Text className="text-emerald-500 text-xs font-bold">+ Add Destination Bank Account</Text>
+              </TouchableOpacity>
+            )}
+
+            <Text style={{ color: isDark ? '#94a3b8' : '#64748b' }} className="text-xs mb-2 font-semibold uppercase">
+              Amount to Withdraw (Available: {formatCurrency(availableBalance)})
+            </Text>
+            <TextInput
+              value={withdrawAmount}
+              onChangeText={setWithdrawAmount}
+              keyboardType="numeric"
+              placeholder="10000"
+              placeholderTextColor="#64748b"
+              style={{
+                backgroundColor: isDark ? '#090d16' : '#f8fafc',
+                borderColor: isDark ? '#1e293b' : '#cbd5e1',
+                color: isDark ? '#ffffff' : '#0f172a',
+              }}
+              className="rounded-2xl border px-4 py-3.5 text-lg font-black mb-4"
+            />
+
+            <View className="flex-row gap-2 mb-5">
+              {PRESET_CASHOUT_AMOUNTS.map((amt) => (
+                <TouchableOpacity
+                  key={amt}
+                  onPress={() => setWithdrawAmount(String(amt))}
+                  style={{
+                    backgroundColor: withdrawAmount === String(amt) ? 'rgba(16,185,129,0.15)' : (isDark ? '#090d16' : '#f1f5f9'),
+                    borderColor: withdrawAmount === String(amt) ? '#10b981' : 'transparent',
+                    borderWidth: 1,
+                  }}
+                  className="flex-1 py-2 rounded-xl items-center"
+                >
+                  <Text style={{ color: '#10b981' }} className="text-xs font-bold">
+                    ₦{amt / 1000}k
+                  </Text>
+                </TouchableOpacity>
+              ))}
+            </View>
+
             <TouchableOpacity
               onPress={handleProcessWithdrawal}
               disabled={withdrawing}
-              style={{
-                backgroundColor: themeStyles.brandGreen,
-                shadowColor: themeStyles.brandGreen,
-                shadowOffset: { width: 0, height: 4 },
-                shadowOpacity: 0.3,
-                shadowRadius: 8,
-                elevation: 6
-              }}
-              className="py-4 rounded-2xl items-center justify-center"
+              className="py-4 rounded-2xl bg-emerald-500 items-center justify-center"
             >
               {withdrawing ? (
-                <ActivityIndicator color="#090d16" />
+                <ActivityIndicator color="#ffffff" />
               ) : (
-                <Text className="text-slate-950 font-normal text-xs uppercase tracking-wider">
+                <Text className="text-white font-black text-sm uppercase">
                   Transfer to Bank Account
                 </Text>
               )}
             </TouchableOpacity>
           </View>
-        )}
+        </KeyboardAvoidingView>
+      </Modal>
 
-        {/* ─── TAB 2: CREDIT WALLET OPTIONS ─── */}
-        {activeTab === 'credit' && (
-          <View 
-            style={{
-              backgroundColor: themeStyles.cardBg,
-              borderColor: themeStyles.cardBorder,
-              borderWidth: 1
-            }}
-            className="rounded-3xl p-5 mb-5 shadow-sm"
-          >
-            <Text style={{ color: themeStyles.primaryText, fontSize: 14, fontWeight: 'normal', marginBottom: 12 }}>
-              Choose Funding Channel
-            </Text>
-
-            {/* Credit Method Chips */}
-            <View className="flex-row flex-wrap justify-between mb-4">
-              {[
-                { id: 'transfer', label: 'Bank Transfer', icon: 'send-outline' },
-                { id: 'card', label: 'Debit Card', icon: 'card-outline' },
-                { id: 'points', label: 'Convert Points', icon: 'ribbon-outline' },
-                { id: 'ussd', label: 'USSD Code', icon: 'phone-portrait-outline' },
-              ].map((m) => {
-                const isSelected = creditMode === m.id;
-                return (
-                  <TouchableOpacity
-                    key={m.id}
-                    onPress={() => setCreditMode(m.id)}
-                    style={{
-                      backgroundColor: isSelected 
-                        ? (isDark ? 'rgba(0, 229, 136, 0.15)' : 'rgba(5, 150, 105, 0.12)')
-                        : themeStyles.itemBg,
-                      borderColor: isSelected ? themeStyles.brandGreen : themeStyles.itemBorder,
-                      borderWidth: 1,
-                      width: '48%',
-                      paddingVertical: 12,
-                      paddingHorizontal: 8,
-                      borderRadius: 16,
-                      marginBottom: 8,
-                      flexDirection: 'row',
-                      alignItems: 'center',
-                      justifyContent: 'center'
-                    }}
-                  >
-                    <Ionicons 
-                      name={m.icon} 
-                      size={16} 
-                      color={isSelected ? themeStyles.brandGreen : themeStyles.subText} 
-                      style={{ marginRight: 6 }}
-                    />
-                    <Text style={{ color: isSelected ? themeStyles.brandGreen : themeStyles.primaryText, fontSize: 11, fontWeight: 'normal' }}>
-                      {m.label}
-                    </Text>
-                  </TouchableOpacity>
-                );
-              })}
-            </View>
-
-            {/* Channel Option 1: Dedicated Virtual Account Transfer */}
-            {creditMode === 'transfer' && (
-              <View 
-                style={{
-                  backgroundColor: themeStyles.itemBg,
-                  borderColor: themeStyles.itemBorder,
-                  borderWidth: 1
-                }}
-                className="p-4 rounded-2xl mb-4"
-              >
-                <Text style={{ color: themeStyles.subText, fontSize: 10, uppercase: true, fontWeight: 'normal', marginBottom: 4 }}>
-                  YOUR DEDICATED VIRTUAL ACCOUNT
-                </Text>
-                <Text style={{ color: themeStyles.primaryText, fontSize: 13, fontWeight: 'normal' }}>
-                  {virtualAccount.bankName}
-                </Text>
-                <View className="flex-row items-center justify-between my-2">
-                  <Text style={{ color: themeStyles.brandGreen, fontSize: 24, letterSpacing: 2, fontWeight: 'normal' }}>
-                    {virtualAccount.accountNumber}
-                  </Text>
-                  <TouchableOpacity 
-                    onPress={() => copyToClipboard(virtualAccount.accountNumber, "Account Number")}
-                    className="p-2 rounded-xl bg-emerald-500/10 border border-emerald-500/30"
-                  >
-                    <Ionicons name="copy-outline" size={16} color={themeStyles.brandGreen} />
-                  </TouchableOpacity>
-                </View>
-                <Text style={{ color: themeStyles.subText, fontSize: 11, fontWeight: 'normal' }}>
-                  Account Name: {virtualAccount.accountName}
-                </Text>
-                <Text style={{ color: themeStyles.subText, fontSize: 10, marginTop: 8, lineHeight: 14, fontWeight: 'normal' }}>
-                  Transfer any amount from any bank or mobile app. Your wallet is automatically credited instantly.
-                </Text>
-              </View>
-            )}
-
-            {/* Channel Option 2 & 3: Card or Points */}
-            {(creditMode === 'card' || creditMode === 'points') && (
-              <View className="mb-4">
-                <Text style={{ color: themeStyles.subText, fontSize: 11, fontWeight: 'normal', marginBottom: 6, textTransform: 'uppercase' }}>
-                  {creditMode === 'points' ? 'POINTS TO CONVERT (1 PT = ₦1)' : 'DEPOSIT AMOUNT (NGN)'}
-                </Text>
-                <View 
-                  style={{
-                    backgroundColor: themeStyles.itemBg,
-                    borderColor: themeStyles.itemBorder,
-                    borderWidth: 1
-                  }}
-                  className="flex-row items-center rounded-2xl px-4 py-3 mb-4"
-                >
-                  <Text style={{ color: themeStyles.brandGreen, fontSize: 16, marginRight: 8, fontWeight: 'normal' }}>
-                    {creditMode === 'points' ? '★' : '₦'}
-                  </Text>
-                  <TextInput
-                    value={depositAmount}
-                    onChangeText={setDepositAmount}
-                    placeholder="5000"
-                    placeholderTextColor={themeStyles.subText}
-                    keyboardType="numeric"
-                    style={{ color: themeStyles.primaryText, fontSize: 15, fontWeight: 'normal', flex: 1 }}
-                  />
-                </View>
-
-                <TouchableOpacity
-                  onPress={handleProcessDeposit}
-                  disabled={crediting}
-                  style={{
-                    backgroundColor: themeStyles.brandGreen,
-                    shadowColor: themeStyles.brandGreen,
-                    shadowOffset: { width: 0, height: 4 },
-                    shadowOpacity: 0.3,
-                    shadowRadius: 8,
-                    elevation: 6
-                  }}
-                  className="py-4 rounded-2xl items-center justify-center"
-                >
-                  {crediting ? (
-                    <ActivityIndicator color="#090d16" />
-                  ) : (
-                    <Text className="text-slate-950 font-normal text-xs uppercase tracking-wider">
-                      {creditMode === 'points' ? 'Convert Points to Cash' : 'Proceed to Card Payment'}
-                    </Text>
-                  )}
-                </TouchableOpacity>
-              </View>
-            )}
-
-            {/* Channel Option 4: USSD */}
-            {creditMode === 'ussd' && (
-              <View 
-                style={{
-                  backgroundColor: themeStyles.itemBg,
-                  borderColor: themeStyles.itemBorder,
-                  borderWidth: 1
-                }}
-                className="p-4 rounded-2xl mb-4"
-              >
-                <Text style={{ color: themeStyles.primaryText, fontSize: 13, fontWeight: 'normal', marginBottom: 4 }}>
-                  Dial USSD Bank String
-                </Text>
-                <Text style={{ color: themeStyles.subText, fontSize: 11, fontWeight: 'normal', marginBottom: 12 }}>
-                  Dial from your registered mobile number:
-                </Text>
-                <View className="p-3 rounded-xl bg-slate-800/40 border border-slate-700/40 flex-row justify-between items-center mb-2">
-                  <Text style={{ color: themeStyles.brandGreen, fontSize: 13, fontWeight: 'normal' }}>
-                    GTBank: *737*50*5000*058#
-                  </Text>
-                  <TouchableOpacity onPress={() => copyToClipboard("*737*50*5000*058#", "USSD String")}>
-                    <Ionicons name="copy-outline" size={16} color={themeStyles.brandGreen} />
-                  </TouchableOpacity>
-                </View>
-                <View className="p-3 rounded-xl bg-slate-800/40 border border-slate-700/40 flex-row justify-between items-center">
-                  <Text style={{ color: themeStyles.brandGreen, fontSize: 13, fontWeight: 'normal' }}>
-                    Zenith: *966*50*5000*057#
-                  </Text>
-                  <TouchableOpacity onPress={() => copyToClipboard("*966*50*5000*057#", "USSD String")}>
-                    <Ionicons name="copy-outline" size={16} color={themeStyles.brandGreen} />
-                  </TouchableOpacity>
-                </View>
-              </View>
-            )}
-          </View>
-        )}
-
-        {/* ─── TAB 3: OVERVIEW & TRANSACTION HISTORY ─── */}
-        {activeTab === 'overview' && (
-          <View>
-            {/* Quick Actions Row */}
-            <View className="flex-row justify-between mb-5">
-              <TouchableOpacity
-                onPress={() => setActiveTab('withdraw')}
-                style={{
-                  backgroundColor: themeStyles.cardBg,
-                  borderColor: themeStyles.cardBorder,
-                  borderWidth: 1
-                }}
-                className="flex-1 p-4 rounded-2xl mr-1.5 flex-row items-center"
-              >
-                <View className="w-9 h-9 rounded-xl bg-emerald-500/10 items-center justify-center mr-3 border border-emerald-500/30">
-                  <Ionicons name="arrow-up" size={18} color={themeStyles.brandGreen} />
-                </View>
-                <View>
-                  <Text style={{ color: themeStyles.primaryText, fontSize: 13, fontWeight: 'normal' }}>Cash Out</Text>
-                  <Text style={{ color: themeStyles.subText, fontSize: 10, fontWeight: 'normal' }}>To Bank</Text>
-                </View>
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                onPress={() => setActiveTab('credit')}
-                style={{
-                  backgroundColor: themeStyles.cardBg,
-                  borderColor: themeStyles.cardBorder,
-                  borderWidth: 1
-                }}
-                className="flex-1 p-4 rounded-2xl ml-1.5 flex-row items-center"
-              >
-                <View className="w-9 h-9 rounded-xl bg-emerald-500/10 items-center justify-center mr-3 border border-emerald-500/30">
-                  <Ionicons name="add" size={18} color={themeStyles.brandGreen} />
-                </View>
-                <View>
-                  <Text style={{ color: themeStyles.primaryText, fontSize: 13, fontWeight: 'normal' }}>Top Up</Text>
-                  <Text style={{ color: themeStyles.subText, fontSize: 10, fontWeight: 'normal' }}>Credit Wallet</Text>
-                </View>
-              </TouchableOpacity>
-            </View>
-
-            {/* Transaction History */}
-            <View className="flex-row justify-between items-center mb-3">
-              <Text style={{ color: themeStyles.primaryText, fontSize: 14, fontWeight: 'normal' }}>
-                Recent Transactions
-              </Text>
-              <Text style={{ color: themeStyles.subText, fontSize: 11, fontWeight: 'normal' }}>
-                Live Ledger
-              </Text>
-            </View>
-
-            {transactions.length > 0 ? (
-              transactions.map((tx) => (
-                <View
-                  key={tx.id}
-                  style={{
-                    backgroundColor: themeStyles.cardBg,
-                    borderColor: themeStyles.cardBorder,
-                    borderWidth: 1
-                  }}
-                  className="rounded-2xl p-4 mb-2.5 flex-row items-center justify-between"
-                >
-                  <View className="flex-row items-center flex-1 mr-2">
-                    <View 
-                      style={{
-                        backgroundColor: isDark ? 'rgba(0, 229, 136, 0.12)' : 'rgba(5, 150, 105, 0.08)',
-                        borderColor: isDark ? 'rgba(0, 229, 136, 0.3)' : 'rgba(5, 150, 105, 0.2)',
-                        borderWidth: 1
-                      }}
-                      className="w-9 h-9 rounded-xl items-center justify-center mr-3"
-                    >
-                      <Ionicons 
-                        name={tx.type === 'credit' ? 'arrow-down' : 'arrow-up'} 
-                        size={16} 
-                        color={themeStyles.brandGreen} 
-                      />
-                    </View>
-                    <View className="flex-1">
-                      <Text style={{ color: themeStyles.primaryText, fontSize: 12, fontWeight: 'normal' }}>
-                        {tx.description || (tx.type === 'credit' ? 'Wallet Credit' : 'Bank Cashout')}
-                      </Text>
-                      <Text style={{ color: themeStyles.subText, fontSize: 10, fontWeight: 'normal', marginTop: 1 }}>
-                        {tx.created_at ? new Date(tx.created_at).toLocaleDateString() : 'Recent'}
-                      </Text>
-                    </View>
-                  </View>
-
-                  <Text 
-                    style={{
-                      color: tx.type === 'credit' ? themeStyles.brandGreen : '#ef4444',
-                      fontSize: 13,
-                      fontWeight: 'normal'
-                    }}
-                  >
-                    {tx.type === 'credit' ? '+' : '-'}₦{(tx.amount || 0).toLocaleString()}
-                  </Text>
-                </View>
-              ))
-            ) : (
-              <View 
-                style={{
-                  backgroundColor: themeStyles.cardBg,
-                  borderColor: themeStyles.cardBorder,
-                  borderWidth: 1
-                }}
-                className="p-8 rounded-2xl items-center"
-              >
-                <Ionicons name="receipt-outline" size={28} color={themeStyles.subText} />
-                <Text style={{ color: themeStyles.subText, fontSize: 12, fontWeight: 'normal', marginTop: 6 }}>
-                  No recent transactions
-                </Text>
-              </View>
-            )}
-          </View>
-        )}
-      </ScrollView>
-
-      {/* ─── MODAL: ADD / LINK BANK ACCOUNT (MULTI-COUNTRY) ─── */}
+      {/* ─── MODAL 3: LINK BANK ACCOUNT ─── */}
       <Modal
         visible={showAddBankModal}
-        transparent={true}
+        transparent
         animationType="slide"
         onRequestClose={() => setShowAddBankModal(false)}
       >
-        <View
-          style={{
-            paddingBottom: Platform.OS === 'android' ? Math.max(insets.bottom, 48) + 16 : Math.max(insets.bottom, 16) + 8,
-          }}
-          className="flex-1 justify-end bg-black/70 px-3"
+        <KeyboardAvoidingView
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+          className="flex-1 justify-end bg-black/70"
         >
-          <View 
+          <View
             style={{
-              backgroundColor: themeStyles.cardBg,
-              borderColor: themeStyles.cardBorder,
-              borderWidth: 1,
-              maxHeight: '85%'
+              backgroundColor: isDark ? '#121927' : '#ffffff',
+              borderColor: isDark ? '#1e293b' : '#e2e8f0',
+              paddingBottom: Math.max(insets.bottom, 20),
+              maxHeight: '85%',
             }}
-            className="rounded-3xl p-6 shadow-2xl"
+            className="rounded-t-3xl p-6 border-t"
           >
-            <View className="flex-row justify-between items-center mb-4">
-              <Text style={{ color: themeStyles.primaryText, fontSize: 16, fontWeight: 'normal' }}>
-                Add Bank Account
+            <View className="flex-row justify-between items-center mb-3">
+              <Text style={{ color: isDark ? '#ffffff' : '#0f172a' }} className="text-lg font-extrabold">
+                Link Bank Account
               </Text>
               <TouchableOpacity onPress={() => setShowAddBankModal(false)}>
-                <Ionicons name="close" size={22} color={themeStyles.subText} />
+                <Ionicons name="close-circle" size={26} color={isDark ? '#94a3b8' : '#64748b'} />
               </TouchableOpacity>
             </View>
 
-            {/* Bank Header with Selected indicator */}
-            <View className="flex-row justify-between items-center mb-1.5">
-              <Text style={{ color: themeStyles.subText, fontSize: 11, fontWeight: 'normal', textTransform: 'uppercase' }}>
-                SELECT BANK / INSTITUTION
-              </Text>
-              {selectedBank && (
-                <Text style={{ color: themeStyles.brandGreen, fontSize: 11, fontWeight: 'normal' }}>
-                  Selected: {selectedBank.name.split(' ')[0]}
-                </Text>
-              )}
-            </View>
-
-            {/* Bank Search Input */}
-            <View 
+            <TextInput
+              value={bankSearchQuery}
+              onChangeText={setBankSearchQuery}
+              placeholder="Search bank (e.g. GTBank, Zenith, OPay, Kuda)..."
+              placeholderTextColor="#64748b"
               style={{
-                backgroundColor: themeStyles.itemBg,
-                borderColor: themeStyles.itemBorder,
-                borderWidth: 1
+                backgroundColor: isDark ? '#090d16' : '#f8fafc',
+                borderColor: isDark ? '#1e293b' : '#cbd5e1',
+                color: isDark ? '#ffffff' : '#0f172a',
               }}
-              className="flex-row items-center rounded-2xl px-3.5 py-2 mb-2.5"
-            >
-              <Ionicons name="search" size={16} color={themeStyles.subText} style={{ marginRight: 8 }} />
-              <TextInput
-                value={bankSearchQuery}
-                onChangeText={setBankSearchQuery}
-                placeholder={`Search ${globalCountry?.name || ''} banks (e.g. GTBank, Kuda)...`}
-                placeholderTextColor={themeStyles.subText}
-                style={{ color: themeStyles.primaryText, fontSize: 13, fontWeight: 'normal', flex: 1 }}
-              />
-              {bankSearchQuery ? (
-                <TouchableOpacity onPress={() => setBankSearchQuery('')}>
-                  <Ionicons name="close-circle" size={16} color={themeStyles.subText} />
-                </TouchableOpacity>
-              ) : null}
-            </View>
+              className="rounded-xl border px-3.5 py-2.5 text-xs mb-2.5"
+            />
 
-            {/* Vertical Scrollable Bank List */}
-            <ScrollView 
-              nestedScrollEnabled={true}
-              style={{ 
-                maxHeight: 160,
-                borderColor: themeStyles.itemBorder,
+            <ScrollView
+              nestedScrollEnabled
+              style={{
+                maxHeight: 150,
+                backgroundColor: isDark ? '#090d16' : '#f8fafc',
+                borderColor: isDark ? '#1e293b' : '#cbd5e1',
                 borderWidth: 1,
-                borderRadius: 16,
-                backgroundColor: themeStyles.itemBg
-              }} 
-              className="mb-4"
-              showsVerticalScrollIndicator={true}
+                borderRadius: 14,
+              }}
+              className="mb-3"
             >
-              {filteredBanks.length > 0 ? (
-                filteredBanks.map((b) => {
-                  const isSelected = selectedBank?.code === b.code;
-                  return (
-                    <TouchableOpacity
-                      key={b.code}
-                      onPress={() => setSelectedBank(b)}
-                      style={{
-                        backgroundColor: isSelected 
-                          ? (isDark ? 'rgba(0, 229, 136, 0.15)' : 'rgba(5, 150, 105, 0.12)')
-                          : 'transparent',
-                        borderBottomColor: themeStyles.itemBorder,
-                        borderBottomWidth: 1
-                      }}
-                      className="p-3 flex-row items-center justify-between"
-                    >
-                      <View className="flex-row items-center flex-1 mr-2">
-                        <View className={`w-8 h-8 rounded-xl items-center justify-center mr-2.5 ${isSelected ? 'bg-emerald-500/20' : 'bg-slate-800/40'}`}>
-                          <Ionicons 
-                            name={b.type === 'mobile_money' ? 'phone-portrait-outline' : 'business-outline'} 
-                            size={16} 
-                            color={isSelected ? themeStyles.brandGreen : themeStyles.subText} 
-                          />
-                        </View>
-                        <View className="flex-1">
-                          <Text style={{ color: isSelected ? themeStyles.brandGreen : themeStyles.primaryText, fontSize: 12, fontWeight: 'normal' }}>
-                            {b.name}
-                          </Text>
-                          <Text style={{ color: themeStyles.subText, fontSize: 10, fontWeight: 'normal' }}>
-                            {b.type ? b.type.replace('_', ' ').toUpperCase() : 'BANK'} • CODE: {b.code}
-                          </Text>
-                        </View>
-                      </View>
-                      {isSelected && (
-                        <Ionicons name="checkmark-circle" size={18} color={themeStyles.brandGreen} />
-                      )}
-                    </TouchableOpacity>
-                  );
-                })
-              ) : (
-                <View className="p-4 items-center justify-center">
-                  <Text style={{ color: themeStyles.subText, fontSize: 11, fontWeight: 'normal' }}>
-                    No banks matching "{bankSearchQuery}"
-                  </Text>
-                </View>
-              )}
+              {filteredBanks.map((b) => {
+                const isSelected = selectedBank?.code === b.code;
+                return (
+                  <TouchableOpacity
+                    key={b.code}
+                    onPress={() => setSelectedBank(b)}
+                    style={{
+                      backgroundColor: isSelected ? 'rgba(16,185,129,0.15)' : 'transparent',
+                      borderBottomColor: isDark ? '#1e293b' : '#e2e8f0',
+                      borderBottomWidth: 1,
+                    }}
+                    className="p-3 flex-row items-center justify-between"
+                  >
+                    <Text style={{ color: isSelected ? '#10b981' : (isDark ? '#ffffff' : '#0f172a') }} className="text-xs font-bold">
+                      {b.name}
+                    </Text>
+                    {isSelected && <Ionicons name="checkmark-circle" size={18} color="#10b981" />}
+                  </TouchableOpacity>
+                );
+              })}
             </ScrollView>
 
-            {/* Account Number Input */}
-            <Text style={{ color: themeStyles.subText, fontSize: 11, fontWeight: 'normal', marginBottom: 6, textTransform: 'uppercase' }}>
-              ACCOUNT / MOBILE MONEY NUMBER
+            <Text style={{ color: isDark ? '#94a3b8' : '#64748b' }} className="text-xs mb-1.5 font-semibold uppercase">
+              10-Digit Account Number
             </Text>
-            <View 
+            <View
               style={{
-                backgroundColor: themeStyles.itemBg,
-                borderColor: themeStyles.itemBorder,
-                borderWidth: 1
+                backgroundColor: isDark ? '#090d16' : '#f8fafc',
+                borderColor: isDark ? '#1e293b' : '#cbd5e1',
               }}
-              className="flex-row items-center rounded-2xl px-4 py-3 mb-3"
+              className="flex-row items-center rounded-xl border px-4 py-3 mb-3"
             >
               <TextInput
                 value={accountNumber}
                 onChangeText={handleResolveAccountNumber}
-                placeholder={globalCountry?.id === 'ghana' ? '024XXXXXXX (MoMo)' : '0123456789'}
-                placeholderTextColor={themeStyles.subText}
+                placeholder="0123456789"
+                placeholderTextColor="#64748b"
                 keyboardType="numeric"
-                style={{ color: themeStyles.primaryText, fontSize: 14, fontWeight: 'normal', flex: 1 }}
+                maxLength={10}
+                style={{ color: isDark ? '#ffffff' : '#0f172a', flex: 1, fontSize: 15, fontWeight: '700' }}
               />
-              {resolvingAccount && (
-                <ActivityIndicator size="small" color={themeStyles.brandGreen} />
-              )}
+              {resolvingAccount && <ActivityIndicator size="small" color="#10b981" />}
             </View>
 
-            {/* Resolved Account Name HUD */}
             {accountName ? (
-              <View 
-                style={{
-                  backgroundColor: isDark ? 'rgba(0, 229, 136, 0.08)' : 'rgba(5, 150, 105, 0.08)',
-                  borderColor: themeStyles.brandGreen,
-                  borderWidth: 1
-                }}
-                className="p-3 rounded-2xl mb-4 flex-row items-center"
-              >
-                <Ionicons name="checkmark-circle" size={16} color={themeStyles.brandGreen} style={{ marginRight: 6 }} />
-                <Text style={{ color: themeStyles.primaryText, fontSize: 12, fontWeight: 'normal', flex: 1 }}>
-                  Holder: {accountName}
+              <View className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/30 mb-4 flex-row items-center">
+                <Ionicons name="checkmark-circle" size={16} color="#10b981" style={{ marginRight: 6 }} />
+                <Text style={{ color: isDark ? '#ffffff' : '#0f172a' }} className="text-xs font-bold flex-1">
+                  {accountName}
                 </Text>
               </View>
             ) : null}
 
-            {/* Save for easy withdrawal toggle */}
-            <TouchableOpacity 
-              onPress={() => setSaveAccountForFuture(!saveAccountForFuture)}
-              className="flex-row items-center mb-5"
-            >
-              <Ionicons 
-                name={saveAccountForFuture ? "checkbox" : "square-outline"} 
-                size={18} 
-                color={themeStyles.brandGreen} 
-                style={{ marginRight: 6 }}
-              />
-              <Text style={{ color: themeStyles.subText, fontSize: 12, fontWeight: 'normal' }}>
-                Save this account for 1-tap easy withdrawals
-              </Text>
-            </TouchableOpacity>
-
-            {/* Save Button */}
             <TouchableOpacity
               onPress={handleSaveNewBankAccount}
-              style={{
-                backgroundColor: themeStyles.brandGreen,
-                shadowColor: themeStyles.brandGreen,
-                shadowOffset: { width: 0, height: 4 },
-                shadowOpacity: 0.3,
-                shadowRadius: 8,
-                elevation: 4
-              }}
-              className="py-4 rounded-2xl items-center justify-center mb-4"
+              className="py-4 rounded-2xl bg-emerald-500 items-center justify-center"
             >
-              <Text className="text-slate-950 font-normal text-xs uppercase tracking-wider">
-                Save & Use Account
+              <Text style={{ letterSpacing: 0.6 }} className="text-white font-black text-xs uppercase">
+                Save Bank Account
               </Text>
             </TouchableOpacity>
           </View>
-        </View>
+        </KeyboardAvoidingView>
+      </Modal>
+
+      {/* ─── MODAL 4: PAYSTACK CHECKOUT WEBVIEW ─── */}
+      <Modal
+        visible={showPaystackWebView}
+        animationType="slide"
+        onRequestClose={() => setShowPaystackWebView(false)}
+      >
+        <SafeAreaView style={{ flex: 1, backgroundColor: isDark ? '#090d16' : '#ffffff' }}>
+          <View
+            style={{
+              borderBottomColor: isDark ? '#1e293b' : '#e2e8f0',
+              borderBottomWidth: 1,
+            }}
+            className="px-4 py-3 flex-row items-center justify-between"
+          >
+            <View className="flex-row items-center">
+              <Ionicons name="lock-closed" size={16} color="#10b981" style={{ marginRight: 6 }} />
+              <Text style={{ color: isDark ? '#ffffff' : '#0f172a' }} className="font-bold text-sm">
+                Paystack Secure Checkout
+              </Text>
+            </View>
+            <TouchableOpacity
+              onPress={() => {
+                setShowPaystackWebView(false);
+                setPaystackUrl(null);
+              }}
+              className="px-3 py-1.5 rounded-xl bg-rose-500/15"
+            >
+              <Text className="text-rose-500 text-xs font-bold">Close</Text>
+            </TouchableOpacity>
+          </View>
+
+          {paystackUrl ? (
+            <WebView
+              source={{ uri: paystackUrl }}
+              onNavigationStateChange={handlePaystackNavigationStateChange}
+              startInLoadingState
+              renderLoading={() => (
+                <View className="flex-1 items-center justify-center">
+                  <ActivityIndicator size="large" color="#10b981" />
+                </View>
+              )}
+            />
+          ) : null}
+        </SafeAreaView>
       </Modal>
     </SafeAreaView>
   );

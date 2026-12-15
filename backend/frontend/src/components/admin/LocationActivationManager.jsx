@@ -15,7 +15,7 @@ const LocationActivationManager = () => {
     const apiBase = import.meta.env.VITE_API_URL || 'https://ogadriver.ng/api';
 
     try {
-      const res = await axios.get(`${apiBase}/v1/admin/launch-zones/report`, {
+      const res = await axios.get(`${apiBase}/admin/launch-zones/report`, {
         headers: { Authorization: `Bearer ${token}` }
       });
       if (res.data?.success) {
@@ -37,7 +37,7 @@ const LocationActivationManager = () => {
     const apiBase = import.meta.env.VITE_API_URL || 'https://ogadriver.ng/api';
 
     try {
-      const res = await axios.post(`${apiBase}/v1/admin/launch-zones/toggle`, {
+      const res = await axios.post(`${apiBase}/admin/launch-zones/toggle`, {
         state_id: stateId,
         city_id: cityId || null,
         service_type: serviceType,
@@ -115,7 +115,7 @@ const LocationActivationManager = () => {
             <UserCheck className="w-5 h-5 text-cyan-400" />
           </div>
           <p className="text-2xl font-black text-white">{reportData?.total_states_active_hire || 0}</p>
-          <p className="text-[11px] text-slate-500 mt-1">Chauffeurs & Employment Enabled</p>
+          <p className="text-[11px] text-slate-500 mt-1">Personal Driver Hire Enabled</p>
         </div>
 
         <div className="bg-slate-900/80 border border-slate-800 rounded-2xl p-5">
@@ -168,7 +168,7 @@ const LocationActivationManager = () => {
               <tr className="border-b border-slate-800 text-[10px] font-mono uppercase text-slate-400 tracking-wider">
                 <th className="py-3 px-4">Location Name</th>
                 <th className="py-3 px-4">Ride Drivers (With Car)</th>
-                <th className="py-3 px-4">Hire Drivers (Chauffeurs)</th>
+                <th className="py-3 px-4">Hire Drivers (Without Car)</th>
                 <th className="py-3 px-4">Instant Rides Status</th>
                 <th className="py-3 px-4">Driver Hire Status</th>
               </tr>

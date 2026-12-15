@@ -20,7 +20,8 @@ import {
   Eye,
   Menu,
   Edit,
-  Send
+  Send,
+  Car
 } from 'lucide-react';
 import { adminService } from '../../api/admin';
 
@@ -66,6 +67,11 @@ function DriverDetail() {
         gender: d.user?.gender || 'N/A',
         dateOfBirth: d.user?.date_of_birth || 'N/A',
         status: d.status || 'pending',
+        hasVehicle: !!(d.has_vehicle || d.driver_category === 'with_car'),
+        driverCategory: d.driver_category || (d.has_vehicle ? 'with_car' : 'no_car'),
+        driverCategoryLabel: d.driver_category_label || (d.has_vehicle ? 'Driver With Car (Owner-Driver)' : 'Driver Without Car (Chauffeur / Placement)'),
+        vehicle: d.vehicle || null,
+        yearsOfExperience: d.years_of_experience || 'N/A',
         clearanceLevel: d.clearanceLevel || (d.is_verified ? 'Verified' : 'Pending'),
         subscription: d.subscription || {
           plan: d.subscription_tier || 'None',
@@ -186,7 +192,7 @@ function DriverDetail() {
               <button onClick={() => navigate('/admin/drivers/list')} className="p-2 text-slate-400 hover:text-brandMint transition-colors rounded-lg hover:bg-slate-800 hidden sm:block">
                 <ArrowLeft size={20} />
               </button>
-              <h1 className="text-xl font-bold text-white hidden sm:block">Operative Dossier</h1>
+              <h1 className="text-xl font-bold text-white hidden sm:block">Driver Profile</h1>
             </div>
           </div>
           <div className="flex items-center gap-2">
@@ -224,6 +230,25 @@ function DriverDetail() {
                 </div>
                 
                 <h2 className="text-2xl font-black text-white relative z-10">{driver.name}</h2>
+
+                {/* Operational Category Badge */}
+                <div className="mt-2 mb-3 relative z-10">
+                  {driver.hasVehicle ? (
+                    <span className="text-xs font-mono px-3 py-1 rounded-full bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 inline-flex items-center gap-1.5 font-bold">
+                      <Car size={13} /> Driver With Car (Owner-Driver)
+                    </span>
+                  ) : (
+                    <span className="text-xs font-mono px-3 py-1 rounded-full bg-sky-500/15 text-sky-400 border border-sky-500/30 inline-flex items-center gap-1.5 font-bold">
+                      <User size={13} /> Driver Without Car (Chauffeur / Placement)
+                    </span>
+                  )}
+                  {driver.vehicle && (
+                    <p className="text-xs text-slate-400 font-mono mt-1">
+                      {driver.vehicle.make} {driver.vehicle.model} • <span className="text-brandMint">{driver.vehicle.plate_number || 'PENDING PLATE'}</span>
+                    </p>
+                  )}
+                </div>
+
                 <div className="flex items-center justify-center gap-2 mt-2 relative z-10 flex-wrap">
                    <span className={`text-[10px] font-mono px-2 py-1 rounded uppercase font-bold tracking-widest ${
                       driver.clearanceLevel === 'Elite' ? 'bg-purple-500/10 text-purple-400 border border-purple-500/20' :

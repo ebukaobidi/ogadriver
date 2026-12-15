@@ -1,199 +1,430 @@
 import React, { useState } from 'react';
-import { View, Text, TextInput, TouchableOpacity, ActivityIndicator, Alert, KeyboardAvoidingView, Platform, ScrollView, Image } from 'react-native';
+import {
+  View,
+  Text,
+  TextInput,
+  TouchableOpacity,
+  ActivityIndicator,
+  Alert,
+  KeyboardAvoidingView,
+  Platform,
+  ScrollView,
+  Image,
+} from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
+import * as SecureStore from 'expo-secure-store';
 import { authService } from '../../api/api';
 import { useCountry } from '../../context/CountryContext';
 
-export default function HirerRegisterScreen({ navigation }) {
+export default function HirerRegisterScreen({ navigation, route }) {
   const { updateCountry } = useCountry();
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [phone, setPhone] = useState('');
+  const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [referralCode, setReferralCode] = useState('');
   const [loading, setLoading] = useState(false);
   const [showCountryPicker, setShowCountryPicker] = useState(false);
-  const [selectedCountry, setSelectedCountry] = useState({ code: '+234', flag: '🇳🇬', name: 'Nigeria', id: 'nigeria' });
+  const [selectedCountry, setSelectedCountry] = useState({
+    code: '+234',
+    iso: 'NG',
+    flag: '🇳🇬',
+    name: 'Nigeria',
+    currency: 'NGN',
+  });
 
   const countries = [
-    { code: '+234', flag: '🇳🇬', name: 'Nigeria', id: 'nigeria' },
-    { code: '+233', flag: '🇬🇭', name: 'Ghana', id: 'ghana' },
-    { code: '+254', flag: '🇰🇪', name: 'Kenya', id: 'kenya' },
-    { code: '+27', flag: '🇿🇦', name: 'South Africa', id: 'south_africa' },
-    { code: '+44', flag: '🇬🇧', name: 'United Kingdom', id: 'united_kingdom' },
-    { code: '+1', flag: '🇺🇸', name: 'United States', id: 'united_states' },
+    { code: '+234', iso: 'NG', flag: '🇳🇬', name: 'Nigeria', currency: 'NGN' },
+    { code: '+233', iso: 'GH', flag: '🇬🇭', name: 'Ghana', currency: 'GHS' },
+    { code: '+254', iso: 'KE', flag: '🇰🇪', name: 'Kenya', currency: 'KES' },
+    { code: '+27', iso: 'ZA', flag: '🇿🇦', name: 'South Africa', currency: 'ZAR' },
+    { code: '+44', iso: 'GB', flag: '🇬🇧', name: 'United Kingdom', currency: 'GBP' },
+    { code: '+1', iso: 'US', flag: '🇺🇸', name: 'United States', currency: 'USD' },
   ];
 
   const handleRegister = async () => {
-    if (!name || !email || !phone) {
-      Alert.alert('Error', 'Please fill in all fields');
+    if (!name.trim() || !email.trim() || !phone.trim() || !password) {
+      Alert.alert('Missing Details', 'Please fill in your name, email, phone number, and password.');
+      return;
+    }
+    if (password.length < 6) {
+      Alert.alert('Weak Password', 'Password must be at least 6 characters.');
       return;
     }
 
     try {
       setLoading(true);
       if (updateCountry) {
-        await updateCountry(selectedCountry.id || selectedCountry.name);
+        await updateCountry(selectedCountry.iso || selectedCountry.name).catch(() => {});
       }
-      await new Promise(r => setTimeout(r, 500)); // bypass for dev
-      navigation.navigate('MainApp');
+      if (Platform.OS === 'web') {
+        if (typeof localStorage !== 'undefined') localStorage.setItem('active_user_mode', 'hirer');
+      } else {
+        await SecureStore.setItemAsync('active_user_mode', 'hirer').catch(() => {});
+      }
+
+      const formattedPhone = `${selectedCountry.code}${phone.trim().replace(/^0+/, '')}`;
+      const res = await authService.register({
+        name: name.trim(),
+        email: email.trim().toLowerCase(),
+        phone: formattedPhone,
+        password,
+        role: 'hirer',
+        country: selectedCountry?.iso || 'NG',
+        currency: selectedCountry?.currency || 'NGN',
+        referral_code: referralCode.trim() || undefined,
+      });
+
+      if (res?.user && route.params?.onLogin) {
+        route.params.onLogin(res.user);
+      } else {
+        const loginData = await authService.login({ email: email.trim().toLowerCase(), password });
+        if (route.params?.onLogin) {
+          route.params.onLogin(loginData.user);
+        }
+      }
     } catch (error) {
-      console.error(error);
-      Alert.alert('Registration Failed', error.response?.data?.message || 'An error occurred');
+      let errMsg = 'Could not create account. Please check your details.';
+      const resData = error.response?.data;
+      if (typeof resData?.message === 'string' && resData.message.trim()) {
+        errMsg = resData.message;
+      } else if (resData?.errors && typeof resData.errors === 'object') {
+        const list = Object.values(resData.errors).flat();
+        if (list.length > 0 && typeof list[0] === 'string') errMsg = list[0];
+      } else if (typeof resData === 'string' && resData.trim() && !resData.startsWith('<')) {
+        errMsg = resData;
+      } else if (typeof error.message === 'string' && error.message.trim()) {
+        errMsg = error.message;
+      }
+      Alert.alert('Registration Failed', String(errMsg));
     } finally {
       setLoading(false);
     }
   };
 
   return (
-    <SafeAreaView className="flex-1 bg-[#090d16]">
-      <KeyboardAvoidingView 
-        behavior={Platform.OS === 'ios' ? 'padding' : 'height'} 
-        className="flex-1"
+    <SafeAreaView style={{ flex: 1, backgroundColor: '#090d16' }}>
+      <KeyboardAvoidingView
+        style={{ flex: 1 }}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
       >
-        <ScrollView contentContainerStyle={{ flexGrow: 1 }} keyboardShouldPersistTaps="handled">
-          <View className="flex-1 px-6 pb-10 pt-12">
-            
-            {/* Logo Section */}
-            <View className="items-center mb-8">
-              <Image 
-                source={require('../../../assets/logo.png')} 
-                style={{ width: 220, height: 70, resizeMode: 'contain' }}
-                className="mb-2"
+        <ScrollView
+          contentContainerStyle={{ flexGrow: 1, paddingHorizontal: 24, paddingTop: 20, paddingBottom: 48 }}
+          keyboardShouldPersistTaps="handled"
+          showsVerticalScrollIndicator={false}
+        >
+          {/* Top Navigation Row */}
+          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 20 }}>
+            <TouchableOpacity 
+              onPress={() => navigation.navigate('Login')}
+              style={{
+                backgroundColor: '#0f172a',
+                borderColor: '#1e293b',
+                borderWidth: 1,
+                paddingHorizontal: 12,
+                paddingVertical: 7,
+                borderRadius: 12,
+                flexDirection: 'row',
+                alignItems: 'center'
+              }}
+              activeOpacity={0.7}
+            >
+              <Ionicons name="arrow-back" size={16} color="#ffffff" style={{ marginRight: 6 }} />
+              <Text style={{ color: '#ffffff', fontSize: 13, fontWeight: '600' }}>Sign In</Text>
+            </TouchableOpacity>
+
+            <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+              <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: '#00e588', marginRight: 6 }} />
+              <Text style={{ color: '#00e588', fontSize: 11, fontWeight: '800', textTransform: 'uppercase', letterSpacing: 1 }}>
+                Rider Sign Up
+              </Text>
+            </View>
+          </View>
+
+          {/* Logo Section */}
+          <View style={{ alignItems: 'center', marginBottom: 24 }}>
+            <Image
+              source={require('../../../assets/logo.png')}
+              style={{ width: 190, height: 60 }}
+              resizeMode="contain"
+            />
+            <Text style={{ fontSize: 26, fontWeight: '900', color: '#ffffff', marginTop: 8, letterSpacing: 2 }}>
+              OgaDriver
+            </Text>
+            <Text style={{ fontSize: 11, fontWeight: '800', color: '#00e588', textTransform: 'uppercase', letterSpacing: 3, marginTop: 2 }}>
+              RIDE & HIRE
+            </Text>
+          </View>
+
+          {/* Welcome Text */}
+          <View style={{ marginBottom: 20 }}>
+            <Text style={{ fontSize: 22, fontWeight: '800', color: '#ffffff' }}>
+              Create account
+            </Text>
+            <Text style={{ color: '#94a3b8', fontSize: 13, marginTop: 4 }}>
+              Book rides or hire verified drivers across Nigeria.
+            </Text>
+          </View>
+
+          {/* Input Forms Card */}
+          <View 
+            style={{
+              backgroundColor: '#121927',
+              borderColor: '#1e293b',
+              borderWidth: 1,
+              borderRadius: 24,
+              padding: 20,
+              marginBottom: 24
+            }}
+          >
+            {/* Full Name */}
+            <View style={{ marginBottom: 16 }}>
+              <Text style={{ color: '#ffffff', fontSize: 12, fontWeight: '700', textTransform: 'uppercase', marginBottom: 6 }}>
+                Full Name
+              </Text>
+              <TextInput
+                style={{
+                  backgroundColor: '#12192b',
+                  borderColor: '#1e293b',
+                  color: '#ffffff',
+                  borderWidth: 1,
+                  borderRadius: 12,
+                  paddingHorizontal: 16,
+                  paddingVertical: 14,
+                  fontSize: 15,
+                  fontWeight: '600'
+                }}
+                placeholder="Chukwuemeka Obi"
+                placeholderTextColor="#64748b"
+                value={name}
+                onChangeText={setName}
+                autoCapitalize="words"
               />
-              <Text className="text-3xl font-black text-white mt-4 tracking-widest">OgaDriver</Text>
-              <Text className="text-brandMint font-bold text-xs tracking-[0.3em] uppercase mt-1">Rider</Text>
             </View>
 
-            {/* Welcome Text */}
-            <View className="mb-8">
-              <Text className="text-2xl font-bold text-white mb-2 tracking-tight">Create account</Text>
-              <Text className="text-slate-400 text-sm">Book a ride and move with OgaDriver.</Text>
+            {/* Email Address */}
+            <View style={{ marginBottom: 16 }}>
+              <Text style={{ color: '#ffffff', fontSize: 12, fontWeight: '700', textTransform: 'uppercase', marginBottom: 6 }}>
+                Email Address
+              </Text>
+              <TextInput
+                style={{
+                  backgroundColor: '#12192b',
+                  borderColor: '#1e293b',
+                  color: '#ffffff',
+                  borderWidth: 1,
+                  borderRadius: 12,
+                  paddingHorizontal: 16,
+                  paddingVertical: 14,
+                  fontSize: 15,
+                  fontWeight: '600'
+                }}
+                placeholder="rider@ogadriver.ng"
+                placeholderTextColor="#64748b"
+                value={email}
+                onChangeText={setEmail}
+                keyboardType="email-address"
+                autoCapitalize="none"
+              />
             </View>
 
-            {/* Input Forms */}
-            <View className="space-y-5 mb-6 z-10">
-              <View>
-                <Text className="text-white text-sm mb-2 font-medium">Full Name</Text>
+            {/* Phone Input with Country Code Dropdown */}
+            <View style={{ marginBottom: 16, position: 'relative', zIndex: 50 }}>
+              <Text style={{ color: '#ffffff', fontSize: 12, fontWeight: '700', textTransform: 'uppercase', marginBottom: 6 }}>
+                Phone Number
+              </Text>
+              <View 
+                style={{
+                  backgroundColor: '#12192b',
+                  borderColor: '#1e293b',
+                  borderWidth: 1,
+                  borderRadius: 12,
+                  padding: 4,
+                  flexDirection: 'row',
+                  alignItems: 'center'
+                }}
+              >
+                <TouchableOpacity
+                  style={{
+                    backgroundColor: '#1e293b',
+                    borderColor: '#334155',
+                    borderWidth: 1,
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    paddingHorizontal: 12,
+                    paddingVertical: 10,
+                    borderRadius: 8
+                  }}
+                  onPress={() => setShowCountryPicker(!showCountryPicker)}
+                  activeOpacity={0.7}
+                >
+                  <Text style={{ fontSize: 16, marginRight: 4 }}>{selectedCountry.flag}</Text>
+                  <Text style={{ color: '#ffffff', fontWeight: '700', fontSize: 13 }}>{selectedCountry.code}</Text>
+                  <Ionicons name="chevron-down" size={12} color="#94a3b8" style={{ marginLeft: 4 }} />
+                </TouchableOpacity>
+
                 <TextInput
-                  className="bg-[#12192b] border border-slate-700/80 rounded-xl px-4 py-4 text-white text-base focus:border-brandMint"
-                  placeholder="Chukwuemeka Obi"
-                  placeholderTextColor="#64748B"
-                  value={name}
-                  onChangeText={setName}
-                  autoCapitalize="words"
+                  style={{
+                    color: '#ffffff',
+                    flex: 1,
+                    fontSize: 15,
+                    paddingVertical: 10,
+                    paddingHorizontal: 12,
+                    fontWeight: '600'
+                  }}
+                  placeholder="803 000 0000"
+                  placeholderTextColor="#64748b"
+                  value={phone}
+                  onChangeText={setPhone}
+                  keyboardType="phone-pad"
                 />
               </View>
 
-              <View>
-                <Text className="text-white text-sm mb-2 font-medium">Email Address</Text>
-                <TextInput
-                  className="bg-[#12192b] border border-slate-700/80 rounded-xl px-4 py-4 text-white text-base focus:border-brandMint"
-                  placeholder="rider@example.com"
-                  placeholderTextColor="#64748B"
-                  value={email}
-                  onChangeText={setEmail}
-                  keyboardType="email-address"
-                  autoCapitalize="none"
-                />
-              </View>
-
-              {/* Phone Input with Country Dropdown */}
-              <View className="relative z-50">
-                <Text className="text-white text-sm mb-2 font-medium">Phone Number</Text>
-                <View className="flex-row bg-[#12192b] border border-slate-700/80 rounded-xl p-1.5 items-center focus:border-brandMint">
-                  <TouchableOpacity 
-                    className="flex-row items-center bg-slate-800/80 px-3 py-3 rounded-lg border border-slate-700/50"
-                    onPress={() => setShowCountryPicker(!showCountryPicker)}
-                  >
-                    <Text className="text-lg mr-2">{selectedCountry.flag}</Text>
-                    <Text className="text-white font-bold text-sm">{selectedCountry.code}</Text>
-                    <Ionicons name="chevron-down" size={14} color="#94a3b8" style={{ marginLeft: 6 }} />
-                  </TouchableOpacity>
-
-                  <TextInput
-                    className="flex-1 text-white text-base py-3 px-3"
-                    placeholder="800 000 0000"
-                    placeholderTextColor="#64748B"
-                    value={phone}
-                    onChangeText={setPhone}
-                    keyboardType="phone-pad"
-                  />
+              {showCountryPicker && (
+                <View 
+                  style={{
+                    backgroundColor: '#1e293b',
+                    borderColor: '#334155',
+                    borderWidth: 1,
+                    borderRadius: 16,
+                    position: 'absolute',
+                    top: 75,
+                    left: 0,
+                    width: 240,
+                    shadowColor: '#000',
+                    shadowOffset: { width: 0, height: 4 },
+                    shadowOpacity: 0.3,
+                    shadowRadius: 8,
+                    elevation: 10,
+                    zIndex: 99
+                  }}
+                >
+                  {countries.map((country, index) => (
+                    <TouchableOpacity
+                      key={country.code}
+                      style={{
+                        flexDirection: 'row',
+                        alignItems: 'center',
+                        paddingHorizontal: 16,
+                        paddingVertical: 12,
+                        borderBottomColor: '#334155',
+                        borderBottomWidth: index !== countries.length - 1 ? 1 : 0
+                      }}
+                      onPress={() => {
+                        setSelectedCountry(country);
+                        setShowCountryPicker(false);
+                      }}
+                    >
+                      <Text style={{ fontSize: 18, marginRight: 10 }}>{country.flag}</Text>
+                      <Text style={{ color: '#ffffff', fontWeight: '500', fontSize: 13, flex: 1 }}>{country.name}</Text>
+                      <Text style={{ color: '#94a3b8', fontSize: 12, fontWeight: '700' }}>{country.code}</Text>
+                    </TouchableOpacity>
+                  ))}
                 </View>
+              )}
+            </View>
 
-                {/* Dropdown Menu */}
-                {showCountryPicker && (
-                  <View className="absolute top-[85px] left-0 w-56 bg-slate-800 border border-slate-600 rounded-xl shadow-2xl overflow-hidden z-50">
-                    {countries.map((country, index) => (
-                      <TouchableOpacity 
-                        key={country.code}
-                        className={`flex-row items-center px-4 py-3 ${index !== countries.length - 1 ? 'border-b border-slate-700/50' : ''}`}
-                        onPress={() => {
-                          setSelectedCountry(country);
-                          setShowCountryPicker(false);
-                        }}
-                      >
-                        <Text className="text-xl mr-3">{country.flag}</Text>
-                        <Text className="text-white font-medium flex-1">{country.name}</Text>
-                        <Text className="text-slate-400 text-xs font-bold">{country.code}</Text>
-                      </TouchableOpacity>
-                    ))}
-                  </View>
-                )}
-              </View>
-
-              {/* Referral Code */}
-              <View className="z-0">
-                <Text className="text-white text-sm mb-2 font-medium mt-1">Referral Code (Optional)</Text>
+            {/* Password */}
+            <View style={{ marginBottom: 16 }}>
+              <Text style={{ color: '#ffffff', fontSize: 12, fontWeight: '700', textTransform: 'uppercase', marginBottom: 6 }}>
+                Password
+              </Text>
+              <View 
+                style={{
+                  backgroundColor: '#12192b',
+                  borderColor: '#1e293b',
+                  borderWidth: 1,
+                  borderRadius: 12,
+                  paddingHorizontal: 16,
+                  flexDirection: 'row',
+                  alignItems: 'center'
+                }}
+              >
                 <TextInput
-                  className="bg-[#12192b] border border-slate-700/80 rounded-xl px-4 py-4 text-white text-base focus:border-brandMint"
-                  placeholder="e.g. OGA-1234"
-                  placeholderTextColor="#64748B"
-                  value={referralCode}
-                  onChangeText={setReferralCode}
-                  autoCapitalize="characters"
+                  style={{ color: '#ffffff', flex: 1, paddingVertical: 14, fontSize: 15, fontWeight: '600' }}
+                  placeholder="Minimum 6 characters"
+                  placeholderTextColor="#64748b"
+                  value={password}
+                  onChangeText={setPassword}
+                  secureTextEntry={!showPassword}
                 />
+                <TouchableOpacity onPress={() => setShowPassword(!showPassword)} style={{ padding: 4 }}>
+                  <Ionicons
+                    name={showPassword ? 'eye-off-outline' : 'eye-outline'}
+                    size={18}
+                    color="#94a3b8"
+                  />
+                </TouchableOpacity>
               </View>
             </View>
 
-            {/* Buttons Container */}
-            <View className="items-center w-full mt-2">
-              <TouchableOpacity
-                className={`bg-brandMint py-4 rounded-xl items-center justify-center w-full ${loading ? 'opacity-70' : ''}`}
-                onPress={handleRegister}
-                disabled={loading}
-                activeOpacity={0.8}
-              >
-                {loading ? (
-                  <ActivityIndicator color="#090d16" />
-                ) : (
-                  <Text className="text-[#090d16] font-bold text-lg">Create account</Text>
-                )}
-              </TouchableOpacity>
-
-              {/* Google Sign Up Button */}
-              <TouchableOpacity
-                className="bg-transparent border border-slate-600 py-4 rounded-xl items-center justify-center w-full mt-4 flex-row active:bg-slate-800/50"
-                disabled={loading}
-                activeOpacity={0.8}
-              >
-                <Ionicons name="logo-google" size={20} color="#ffffff" />
-                <Text className="text-white font-bold text-base ml-3">Continue with Google</Text>
-              </TouchableOpacity>
+            {/* Referral Code (Optional) */}
+            <View>
+              <Text style={{ color: '#ffffff', fontSize: 12, fontWeight: '700', textTransform: 'uppercase', marginBottom: 6 }}>
+                Referral Code (Optional)
+              </Text>
+              <TextInput
+                style={{
+                  backgroundColor: '#12192b',
+                  borderColor: '#1e293b',
+                  color: '#ffffff',
+                  borderWidth: 1,
+                  borderRadius: 12,
+                  paddingHorizontal: 16,
+                  paddingVertical: 14,
+                  fontSize: 15,
+                  fontWeight: '600'
+                }}
+                placeholder="Optional code"
+                placeholderTextColor="#64748b"
+                value={referralCode}
+                onChangeText={setReferralCode}
+                autoCapitalize="characters"
+              />
             </View>
+          </View>
 
-            {/* Login Link */}
-            <View className="flex-row justify-center mt-10">
-              <Text className="text-slate-400 text-sm">Already have an account? </Text>
-              <TouchableOpacity onPress={() => navigation.navigate('Login')}>
-                <Text className="text-brandMint font-bold text-sm underline">Sign in</Text>
-              </TouchableOpacity>
-            </View>
+          {/* Submit Button */}
+          <TouchableOpacity
+            style={{
+              backgroundColor: '#00e588',
+              paddingVertical: 16,
+              borderRadius: 16,
+              alignItems: 'center',
+              justifyContent: 'center',
+              shadowColor: '#00e588',
+              shadowOffset: { width: 0, height: 4 },
+              shadowOpacity: 0.3,
+              shadowRadius: 6,
+              elevation: 4,
+              opacity: loading ? 0.7 : 1
+            }}
+            onPress={handleRegister}
+            disabled={loading}
+            activeOpacity={0.8}
+          >
+            {loading ? (
+              <ActivityIndicator color="#090d16" />
+            ) : (
+              <Text style={{ color: '#090d16', fontWeight: '900', fontSize: 16, textTransform: 'uppercase', letterSpacing: 1 }}>
+                Create account
+              </Text>
+            )}
+          </TouchableOpacity>
 
+          {/* Login Link */}
+          <View style={{ flexDirection: 'row', justifyContent: 'center', marginTop: 24 }}>
+            <Text style={{ color: '#94a3b8', fontSize: 14 }}>Already have an account? </Text>
+            <TouchableOpacity onPress={() => navigation.navigate('Login')}>
+              <Text style={{ color: '#00e588', fontWeight: '800', fontSize: 14, textDecorationLine: 'underline' }}>
+                Sign in
+              </Text>
+            </TouchableOpacity>
           </View>
         </ScrollView>
       </KeyboardAvoidingView>
     </SafeAreaView>
   );
 }
-

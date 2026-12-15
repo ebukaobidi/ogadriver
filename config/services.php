@@ -85,4 +85,10 @@ return [
         'vapid_public_key' => env('FCM_VAPID_PUBLIC_KEY', env('VAPID_PUBLIC_KEY')),
     ],
 
+    'stayport' => [
+        'partner_secret' => env('STAYPORT_PARTNER_SECRET', env('OGADRIVER_PARTNER_SECRET')),
+        'webhook_url' => env('STAYPORT_WEBHOOK_URL', 'https://stayport.ng/api/ogadriver/webhook'),
+        'api_url' => env('STAYPORT_API_URL', 'https://stayport.ng/api'),
+    ],
+
 ];

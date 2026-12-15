@@ -233,7 +233,7 @@ const DriverComplianceTab = ({
         <div className="flex items-center gap-2">
           <span className="text-xs font-bold text-slate-400 uppercase tracking-wider hidden sm:inline">Verification Track:</span>
           <span className="text-xs font-black text-[#1cd188] bg-[#1cd188]/15 border border-[#1cd188]/30 px-3.5 py-1.5 rounded-full flex items-center gap-1.5 shadow-sm">
-            {isHybrid ? <><Sparkles className="w-3.5 h-3.5" /> Hybrid Operator</> : isIndependent ? <><Car className="w-3.5 h-3.5" /> Independent Operator</> : <><Shield className="w-3.5 h-3.5" /> Fleet Operative</>}
+            {isHybrid ? <><Sparkles className="w-3.5 h-3.5" /> Hybrid Operator</> : isIndependent ? <><Car className="w-3.5 h-3.5" /> Independent Operator</> : <><Shield className="w-3.5 h-3.5" /> Driver Partner</>}
           </span>
         </div>
       </div>
@@ -826,7 +826,7 @@ const DriverComplianceTab = ({
                   </div>
                 </div>
               ) : (
-                // Fleet Operative Guarantor B Form
+                // Driver Partner Guarantor B Form
                 <div className="space-y-4">
                   <div className="bg-slate-950 border border-white/10 rounded-xl p-5 mb-4">
                     <button

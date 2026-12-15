@@ -157,10 +157,10 @@ function Login() {
           <img src="/logo.svg" alt="OgaDriver" className="h-16 w-auto" />
         </div>
         <h2 className="mt-2 text-center text-3xl font-black tracking-tight text-white uppercase">
-          Sign In
+          Admin Portal Sign In
         </h2>
         <p className="mt-2 text-center text-sm text-slate-400 font-mono">
-          Access your dashboard
+          Authorized Administrative Command Center
         </p>
       </div>
 
@@ -368,34 +368,27 @@ function Login() {
                 </div>
               </div>
 
-              <div className="mt-6 text-center">
-                <span className="text-sm text-slate-400">Don't have an account? </span>
-                <Link to="/register" className="font-bold text-brandMint hover:text-emerald-400 transition-colors">
-                  Register Now
-                </Link>
-              </div>
+              
 
-              {/* App Download Banner — shows only in browser, not in installed PWA */}
+                            {/* App Download Banner — shows only in browser, not in installed PWA */}
               {!window.matchMedia('(display-mode: standalone)').matches && !window.navigator.standalone && (
                 <div className="mt-6 bg-gradient-to-r from-slate-800/80 to-slate-900/80 border border-brandMint/20 rounded-xl p-4">
                   <p className="text-white text-xs font-bold text-center mb-3 flex items-center justify-center gap-1.5"><Smartphone className="w-4 h-4 text-brandMint" /> Get the OgaDriver App</p>
-                  <div className="flex gap-2">
+                  <div className="grid grid-cols-2 gap-2">
                     <a
-                      href="https://play.google.com/store/apps/details?id=com.ogadriver.app"
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="flex-1 py-2 flex items-center justify-center gap-1.5 bg-slate-950 border border-slate-700 rounded-lg text-[10px] font-bold text-white hover:bg-slate-800 transition-colors">
-                        <svg viewBox="0 0 24 24" className="w-3.5 h-3.5" fill="currentColor"><path d="M3,20.5V3.5C3,2.91 3.34,2.39 3.84,2.15L13.69,12L3.84,21.85C3.34,21.6 3,21.09 3,20.5M16.81,15.12L6.05,21.34L14.54,12.85L16.81,15.12M20.16,10.81C20.5,11.08 20.75,11.5 20.75,12C20.75,12.5 20.5,12.92 20.16,13.19L17.89,14.5L15.39,12L17.89,9.5L20.16,10.81M6.05,2.66L16.81,8.88L14.54,11.15L6.05,2.66Z" /></svg> Google Play
-                      </a>
+                      href="/download/partner" download="OgaDriver-Partner.apk"
+                      className="py-2.5 px-3 flex flex-col items-center justify-center bg-emerald-600 hover:bg-emerald-500 rounded-xl text-white font-bold transition-all text-center">
+                      <span className="text-[11px] font-black">OgaDriver Partners</span>
+                      <span className="text-[9px] text-emerald-200 mt-0.5">Android APK & iOS</span>
+                    </a>
                     <a
-                      href="https://apps.apple.com/app/ogadriver/id000000000"
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="flex-1 py-2 flex items-center justify-center gap-1.5 bg-slate-950 border border-slate-700 rounded-lg text-[10px] font-bold text-white hover:bg-slate-800 transition-colors">
-                        <svg viewBox="0 0 24 24" className="w-3.5 h-3.5" fill="currentColor"><path d="M18.71,19.5C17.88,20.74 17,21.95 15.66,21.97C14.32,22 13.89,21.18 12.37,21.18C10.84,21.18 10.37,21.95 9.1,22C7.79,22.05 6.8,20.68 5.96,19.47C4.25,17 2.94,12.45 4.7,9.39C5.57,7.87 7.13,6.91 8.82,6.88C10.1,6.86 11.32,7.75 12.11,7.75C12.89,7.75 14.37,6.68 15.92,6.84C16.57,6.87 18.39,7.1 19.56,8.82C19.47,8.88 17.39,10.1 17.41,12.63C17.44,15.65 20.06,16.66 20.09,16.67C20.06,16.74 19.67,18.11 18.71,19.5M13,3.5C12.73,4.5 12.06,5.39 11.08,6.04C10.32,6.58 9.38,6.92 8.44,6.95C8.42,6.7 8.41,6.44 8.41,6.17C8.41,4.96 9.07,3.84 9.92,3.12C10.74,2.37 11.75,1.96 12.79,1.95C12.83,2.45 12.86,2.94 13,3.5Z" /></svg> App Store
-                      </a>
+                      href="/download/hirer" download="OgaDriver-RideHire.apk"
+                      className="py-2.5 px-3 flex flex-col items-center justify-center bg-slate-950 border border-slate-700 hover:bg-slate-800 rounded-xl text-white font-bold transition-all text-center">
+                      <span className="text-[11px] font-black">OgaDriver Ride / Hire</span>
+                      <span className="text-[9px] text-slate-400 mt-0.5">Android APK & iOS</span>
+                    </a>
                   </div>
-                  <p className="text-slate-500 text-[9px] text-center mt-2">Or install directly from this browser — no store needed</p>
+                  <p className="text-slate-500 text-[9px] text-center mt-2">On iPhone/iPad: Open link in Safari & tap 'Add to Home Screen'</p>
                 </div>
               )}
             </form>

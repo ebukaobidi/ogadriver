@@ -7,19 +7,46 @@
     <meta http-equiv="Expires" content="0" />
     <link rel="icon" type="image/png" href="/favicon.png" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="description" content="OgaDriver - Professional driver services for corporate and personal transportation. Connect with verified, professional drivers in Nigeria." />
-    <meta name="keywords" content="driver services, professional drivers, Nigeria, transportation, corporate drivers, personal drivers" />
-    <meta name="author" content="OgaDriver" />
-    <meta property="og:title" content="OgaDriver - Professional Driver Services" />
-    <meta property="og:description" content="Connect with verified, professional drivers for your transportation needs." />
+    <meta name="description" content="Go anywhere. Hire with confidence. OgaDriver connects individuals and businesses in Nigeria with professional drivers and dependable mobility services. A Product of Cejmart Island Int'l Ltd." />
+    <meta name="keywords" content="OgaDriver, Cejmart Island Int'l Ltd, book a ride Nigeria, hire a driver Nigeria, professional drivers, corporate drivers, personal drivers" />
+    <meta name="author" content="Cejmart Island Int'l Ltd" />
+    <link rel="canonical" href="https://ogadriver.ng/" />
+    <meta property="og:title" content="OgaDriver — Go anywhere. Hire with confidence." />
+    <meta property="og:description" content="Connecting individuals and businesses in Nigeria with professional drivers and dependable mobility services." />
     <meta property="og:type" content="website" />
-    <meta name="theme-color" content="#020617" />
+    <meta property="og:url" content="https://ogadriver.ng/" />
+    <meta name="theme-color" content="#008751" />
     <link rel="apple-touch-icon" href="/pwa-192x192.png" />
     <link rel="manifest" href="/manifest.json" />
-    <title>OgaDriver - Professional Driver Services</title>
+    <title>OgaDriver — Go anywhere. Hire with confidence. | Verified Driver & Mobility Services</title>
+    <script>
+      (function() {
+        try {
+          var BUILD_VER = '2026-10-28-v3';
+          if (localStorage.getItem('ogadriver_sw_ver') !== BUILD_VER) {
+            localStorage.setItem('ogadriver_sw_ver', BUILD_VER);
+            if ('serviceWorker' in navigator) {
+              navigator.serviceWorker.getRegistrations().then(function(regs) {
+                regs.forEach(function(r) { r.unregister(); });
+              });
+            }
+            if ('caches' in window) {
+              caches.keys().then(function(names) {
+                names.forEach(function(n) { caches.delete(n); });
+              });
+            }
+          }
+        } catch (e) {}
+      })();
+    </script>
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root">
+      <div style="background:#020617;color:#ffffff;padding:24px;text-align:center;font-family:sans-serif;">
+        <h1>OgaDriver</h1>
+        <p><strong>OgaDriver is a Product of Cejmart Island Int'l Ltd</strong></p>
+      </div>
+    </div>
     <script type="module" src="/src/main.jsx"></script>
   </body>
 </html>

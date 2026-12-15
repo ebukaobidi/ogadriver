@@ -88,8 +88,8 @@ export const DRIVER_OPERATIONAL_MODES = [
     title: 'Driver Without Car (Chauffeur Placement Mode)',
     subtitle: 'Drive client, executive family & corporate fleet vehicles',
     icon: 'briefcase',
-    description: 'Guarantor-vetted professional chauffeur placed to drive corporate executive cars, VIP private family fleets & hired business vans.',
-    tags: ['🏢 Corporate Jobs', '👔 Private Chauffeur', '🛡️ Fleet Placements'],
+    description: 'Guarantor-vetted professional driver placed to drive corporate executive cars, VIP private family fleets & hired business vans.',
+    tags: ['🏢 Corporate Jobs', '👔 Personal Driver', '🛡️ Fleet Placements'],
     hailingAllowed: false,
   },
 ];

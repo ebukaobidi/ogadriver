@@ -142,7 +142,7 @@ function SecuritySettings() {
 
                 <div className="flex items-center justify-between p-3 bg-slate-950 rounded-xl border border-slate-800">
                   <div>
-                    <span className="font-bold text-white block">Email Verification (Operatives)</span>
+                    <span className="font-bold text-white block">Email Verification (Drivers)</span>
                     <span className="text-xs text-slate-500">Require confirmed email before directory listing.</span>
                   </div>
                   <label className="relative inline-flex items-center cursor-pointer">

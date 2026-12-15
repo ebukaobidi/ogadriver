@@ -22,7 +22,7 @@ export default function AppEcosystemSection() {
   const navigate = useNavigate();
 
   return (
-    <section className="py-20 bg-slate-950 relative overflow-hidden border-b border-slate-800">
+    <section id="apps" className="py-20 bg-slate-950 relative overflow-hidden border-b border-slate-800">
       {/* Background glow effects */}
       <div className="absolute top-1/3 left-1/4 w-96 h-96 bg-brandMint/5 rounded-full blur-3xl pointer-events-none"></div>
       <div className="absolute bottom-1/4 right-1/4 w-96 h-96 bg-cyan-500/5 rounded-full blur-3xl pointer-events-none"></div>
@@ -114,26 +114,21 @@ export default function AppEcosystemSection() {
                     <Crown className="w-5 h-5" />
                   </div>
                   <div>
-                    <h4 className="text-white font-bold text-sm">VIP Fleet & Executive Chauffeur Service</h4>
+                    <h4 className="text-white font-bold text-sm">VIP Fleet & Executive Driver Service</h4>
                     <p className="text-slate-400 text-xs mt-0.5">Book luxury vehicles with trained security drivers for high-profile executive travel.</p>
                   </div>
                 </div>
               </div>
 
               <div className="pt-4 flex flex-wrap gap-4">
-                <button
-                  onClick={() => navigate('/register')}
+                <a
+                  href="/download/hirer"
+                  download="OgaDriver-RideHire.apk"
                   className="bg-brandMint hover:bg-emerald-400 text-corporateNavy font-black text-xs uppercase tracking-widest py-3.5 px-6 rounded-xl flex items-center gap-2 transition-all shadow-lg hover:shadow-brandGlow"
                 >
-                  <span>Book or Hire Now</span>
+                  <span>Download Hire & Ride App</span>
                   <ArrowRight className="w-4 h-4" />
-                </button>
-                <button
-                  onClick={() => navigate('/hirer')}
-                  className="bg-slate-900 hover:bg-slate-800 border border-slate-700 text-white font-bold text-xs uppercase tracking-widest py-3.5 px-6 rounded-xl transition-all"
-                >
-                  Open Hirer Web App
-                </button>
+                </a>
               </div>
             </div>
 
@@ -255,19 +250,14 @@ export default function AppEcosystemSection() {
               </div>
 
               <div className="pt-4 flex flex-wrap gap-4">
-                <button
-                  onClick={() => navigate('/register')}
+                <a
+                  href="/download/partner"
+                  download="OgaDriver-Partner.apk"
                   className="bg-brandMint hover:bg-emerald-400 text-corporateNavy font-black text-xs uppercase tracking-widest py-3.5 px-6 rounded-xl flex items-center gap-2 transition-all shadow-lg hover:shadow-brandGlow"
                 >
-                  <span>Register as Driver Partner</span>
+                  <span>Download OgaDriver Partner App</span>
                   <ArrowRight className="w-4 h-4" />
-                </button>
-                <button
-                  onClick={() => navigate('/driver')}
-                  className="bg-slate-900 hover:bg-slate-800 border border-slate-700 text-white font-bold text-xs uppercase tracking-widest py-3.5 px-6 rounded-xl transition-all"
-                >
-                  Open Driver Portal
-                </button>
+                </a>
               </div>
             </div>
 

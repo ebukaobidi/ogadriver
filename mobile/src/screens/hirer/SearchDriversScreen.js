@@ -66,16 +66,7 @@ export default function SearchDriversScreen({ navigation }) {
   const [accommodation, setAccommodation] = useState('Any');
 
   const handlePostVacancy = (driverData) => {
-    try {
-      navigation.navigate('PostJob', driverData ? { prefillDriver: driverData } : undefined);
-    } catch (err) {
-      console.log('PostJob navigation fallback:', err);
-      try {
-        navigation.navigate('Ride', { screen: 'PostJob', params: driverData ? { prefillDriver: driverData } : undefined });
-      } catch (err2) {
-        console.log('PostJob secondary fallback:', err2);
-      }
-    }
+    navigation.navigate('PostJob', driverData ? { prefillDriver: driverData } : undefined);
   };
 
   const handleSearch = async () => {
@@ -167,7 +158,7 @@ export default function SearchDriversScreen({ navigation }) {
             }}
             className="w-12 h-12 rounded-2xl border items-center justify-center mr-3 relative"
           >
-            <Text className="text-emerald-600 dark:text-emerald-400 font-normal text-base tracking-wider">
+            <Text style={{ letterSpacing: 0.8 }} className="text-emerald-600 dark:text-emerald-400 font-normal text-base">
               {initials}
             </Text>
             {item.is_verified && (
@@ -267,7 +258,7 @@ export default function SearchDriversScreen({ navigation }) {
 
           <TouchableOpacity
             onPress={() => {
-              navigation.navigate('RideBooking', { selectedDriver: item });
+              navigation.navigate('Hire', { screen: 'HireBookingMain', params: { selectedDriver: item } });
             }}
             className="bg-emerald-500 py-1.5 px-3.5 rounded-xl flex-row items-center active:bg-emerald-600"
           >
@@ -642,7 +633,7 @@ export default function SearchDriversScreen({ navigation }) {
                 onPress={() => {
                   const driverToHire = selectedDriver;
                   setSelectedDriver(null);
-                  navigation.navigate('RideBooking', { selectedDriver: driverToHire });
+                  navigation.navigate('Hire', { screen: 'HireBookingMain', params: { selectedDriver: driverToHire } });
                 }}
                 className="flex-1 bg-emerald-500 py-3 rounded-2xl items-center active:bg-emerald-600 flex-row justify-center"
               >

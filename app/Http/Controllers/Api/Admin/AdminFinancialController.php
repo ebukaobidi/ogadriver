@@ -287,8 +287,25 @@ class AdminFinancialController extends Controller
 
     public function subscriptionPlans(Request $request)
     {
-        $role = $request->query('role', 'employer');
-        $plans = SubscriptionPlan::where('target_role', $role)->get();
+        $role = $request->query('role');
+        $category = $request->query('category'); // 'with_car', 'without_car', 'employer'
+
+        $query = SubscriptionPlan::query();
+
+        if ($role && in_array($role, ['employer', 'operative'])) {
+            $query->where('target_role', $role);
+        }
+
+        if ($category) {
+            if ($category === 'employer') {
+                $query->where('target_role', 'employer');
+            } elseif (in_array($category, ['with_car', 'without_car'])) {
+                $query->where('target_role', 'operative')->where('driver_category', $category);
+            }
+        }
+
+        $plans = $query->orderBy('id')->get();
+
         return response()->json([
             'status' => 'success',
             'data' => $plans
@@ -299,6 +316,7 @@ class AdminFinancialController extends Controller
     {
         $validated = $request->validate([
             'target_role' => 'required|in:employer,operative',
+            'driver_category' => 'nullable|string|in:with_car,without_car',
             'name' => 'required|string',
             'price' => 'required|string',
             'period' => 'required|string',
@@ -321,6 +339,7 @@ class AdminFinancialController extends Controller
     {
         $validated = $request->validate([
             'target_role' => 'sometimes|required|in:employer,operative',
+            'driver_category' => 'nullable|string|in:with_car,without_car',
             'name' => 'sometimes|required|string',
             'price' => 'sometimes|required|string',
             'period' => 'sometimes|required|string',

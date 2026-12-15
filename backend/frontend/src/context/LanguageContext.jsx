@@ -52,7 +52,7 @@ export const TRANSLATIONS = {
     trip_completed: 'Trip completed successfully',
     pay_with_paystack: 'Pay securely with Paystack',
 
-    // Driver Operative
+    // Driver Partner
     go_online: 'Go Online',
     go_offline: 'Go Offline',
     you_are_online: 'You are Online — Ready for trips',
@@ -113,7 +113,7 @@ export const TRANSLATIONS = {
     trip_completed: 'Una don land well-well!',
     pay_with_paystack: 'Pay safe-safe with Paystack',
 
-    // Driver Operative
+    // Driver Partner
     go_online: 'Start Work (Go Online)',
     go_offline: 'Close Work (Go Offline)',
     you_are_online: 'You dey Online — Trips dey come',
@@ -174,7 +174,7 @@ export const TRANSLATIONS = {
     trip_completed: 'An kammala tafiya cikin nasara',
     pay_with_paystack: 'Biya da Paystack cikin aminci',
 
-    // Driver Operative
+    // Driver Partner
     go_online: 'Shiga Aiki (Online)',
     go_offline: 'Fita Daga Aiki (Offline)',
     you_are_online: 'Kuna aiki — Ana jiran tafiya',
@@ -235,7 +235,7 @@ export const TRANSLATIONS = {
     trip_completed: 'Ẹ ti dé ibi tí ẹ̀ ń lọ láyọ̀',
     pay_with_paystack: 'San owó pẹ̀lú Paystack láìsí ewu',
 
-    // Driver Operative
+    // Driver Partner
     go_online: 'Bẹ̀rẹ̀ Iṣẹ́ (Online)',
     go_offline: 'Dúró Ní Iṣẹ́ (Offline)',
     you_are_online: 'O wà lórí iṣẹ́ — Ó ṣeéṣe kí o rí èrò',
@@ -296,7 +296,7 @@ export const TRANSLATIONS = {
     trip_completed: 'E mezuru njem nke ọma',
     pay_with_paystack: 'Kwụọ ụgwọ n\'udo site na Paystack',
 
-    // Driver Operative
+    // Driver Partner
     go_online: 'Bido Ọrụ (Online)',
     go_offline: 'Kwụsị Ọrụ (Offline)',
     you_are_online: 'Ị nọ n\'ọrụ — Njem nwere ike ịbata',
@@ -357,7 +357,7 @@ export const TRANSLATIONS = {
     trip_completed: 'Course terminée avec succès',
     pay_with_paystack: 'Paiement sécurisé via Paystack',
 
-    // Driver Operative
+    // Driver Partner
     go_online: 'Passer en Ligne',
     go_offline: 'Se Déconnecter',
     you_are_online: 'Vous êtes en ligne — Prêt pour les courses',

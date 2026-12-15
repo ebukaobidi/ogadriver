@@ -62,12 +62,15 @@ class EmergencySosController extends Controller
             }
         }
 
-        // 3. Always notify OgaDriver Operations Security Command Center
-        $notified[] = [
-            'name' => 'OgaDriver Security Control & Dispatch Command Center',
-            'phone' => '0800-OGADRIVER-SOS',
-            'role' => 'Operational Security Command',
-        ];
+        // 3. Always notify OgaDriver Operations Security Command Center (configured via env/config)
+        $commandPhone = config('services.sos.command_center_phone', env('SOS_COMMAND_CENTER_PHONE'));
+        if (!empty($commandPhone)) {
+            $notified[] = [
+                'name' => 'OgaDriver Security Control & Dispatch Command Center',
+                'phone' => $commandPhone,
+                'role' => 'Operational Security Command',
+            ];
+        }
 
         $trackingUrl = "https://www.google.com/maps/dir/?api=1&destination={$request->latitude},{$request->longitude}";
 
@@ -82,29 +85,39 @@ class EmergencySosController extends Controller
             'notified_contacts' => $notified,
         ]);
 
-        // Actually Dispatch Termii SMS
+        // Dispatch Termii SMS and track actual delivery outcome
+        $deliveryAttempted = false;
+        $deliveredCount = 0;
         try {
             $termii = new \App\Services\Notifications\TermiiNotificationAdapter();
             $distressMsg = "EMERGENCY SOS! {$user->name} activated a panic beacon. Location: {$trackingUrl}";
-            
+
             foreach ($notified as $contact) {
-                if (isset($contact['phone']) && !str_contains($contact['phone'], 'OGADRIVER-SOS')) {
-                    // Send to actual phone numbers
-                    $termii->sendSms($contact['phone'], $distressMsg);
+                if (!empty($contact['phone']) && !str_contains($contact['phone'], 'OGADRIVER-SOS')) {
+                    $deliveryAttempted = true;
+                    if ($termii->sendSms($contact['phone'], $distressMsg)) {
+                        $deliveredCount++;
+                    }
                 }
             }
         } catch (\Exception $e) {
             \Log::error("Failed to send SOS Termii SMS: " . $e->getMessage());
         }
 
+        $deliveryStatus = $deliveredCount > 0
+            ? 'provider_accepted'
+            : ($deliveryAttempted ? 'delivery_attempted' : 'recorded');
+
         return response()->json([
             'success' => true,
-            'message' => 'CRITICAL EMERGENCY RESCUE BEACON ACTIVATED! Emergency contacts, Security Control Room & Operational Dispatch notified. Ambient distress audio logged.',
+            'message' => 'Emergency SOS alert recorded.',
             'data' => [
                 'alert' => $alert,
                 'tracking_url' => $trackingUrl,
+                'delivery_status' => $deliveryStatus,
+                'delivered_count' => $deliveredCount,
                 'notified_contacts' => $notified,
-                'audio_recorded' => !!$audioPath,
+                'audio_recorded' => (bool) $audioPath,
             ],
         ]);
     }
@@ -154,26 +167,42 @@ class EmergencySosController extends Controller
             'latitude' => 'required|numeric',
             'longitude' => 'required|numeric',
             'job_id' => 'nullable|integer',
-            'pin' => 'required|string',
+            'pin' => 'required|string|digits:4',
         ]);
 
-        // A true implementation would check if 'pin' matches the user's secondary "Duress" PIN.
-        // For now, we assume this endpoint is only called if the Duress PIN was entered.
+        // Verify duress PIN server-side when configured on user/driver profile;
+        // never falsely claim PIN verified if no duress PIN is configured.
+        $expectedDuressPin = $user->duress_pin ?? $user->driver?->duress_pin ?? null;
+        $duressPinVerified = false;
+        if ($expectedDuressPin !== null) {
+            if (!hash_equals((string) $expectedDuressPin, (string) $request->pin)) {
+                return response()->json([
+                    'success' => false,
+                    'duress_pin_verified' => false,
+                    'message' => 'Invalid security PIN.',
+                ], 422);
+            }
+            $duressPinVerified = true;
+        }
 
         \App\Models\EmergencySosAlert::create([
+            'driver_id' => $user->driver?->id,
             'job_id' => $request->job_id,
             'user_id' => $user->id,
             'reporter_type' => 'driver',
             'type' => 'hijack', // Covert Duress
             'latitude' => $request->latitude,
             'longitude' => $request->longitude,
-            'status' => 'pending',
-            'details' => "GHOST PROTOCOL ACTIVATED: Driver entered Duress PIN.",
+            'status' => 'active',
+            'details' => $duressPinVerified
+                ? 'GHOST PROTOCOL ACTIVATED: Verified Duress PIN.'
+                : 'GHOST PROTOCOL ACTIVATED: Recorded without configured Duress PIN.',
         ]);
 
         return response()->json([
             'success' => true,
-            // We return a normal sounding message so the attacker doesn't know it worked.
+            'delivery_status' => 'recorded',
+            'duress_pin_verified' => $duressPinVerified,
             'message' => 'App unlocked successfully.',
         ]);
     }

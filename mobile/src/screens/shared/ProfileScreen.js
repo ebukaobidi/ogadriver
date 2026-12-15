@@ -24,6 +24,23 @@ import { Ionicons } from '@expo/vector-icons';
 import { useTheme } from '../../context/ThemeContext';
 import { useCountry } from '../../context/CountryContext';
 import loyaltyService from '../../services/loyaltyService';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+
+const PREFERENCES_STORAGE_KEY = '@oga_trip_chauffeur_preferences';
+
+const DEFAULT_CHAUFFEUR_PREFERENCES = {
+  acPreferred: true,
+  quietRide: false,
+  petFriendly: false,
+  luggageAssistance: true,
+  musicSelection: false,
+  highwayPreferred: true,
+  femaleDriverOnly: false,
+  corporateAccount: false,
+  executiveSuited: false,
+  nonSmoking: true,
+  securityTrained: false,
+};
 
 const Storage = {
   getItemAsync: async (key) => {
@@ -53,10 +70,35 @@ export default function ProfileScreen({ navigation, route }) {
   const [userPoints, setUserPoints] = useState(0);
   const [conciergeModalVisible, setConciergeModalVisible] = useState(false);
 
-  // Client Preferences
-  const [ridePref, setRidePref] = useState(true);
-  const [tripPref, setTripPref] = useState(false);
-  const [corporateAccount, setCorporateAccount] = useState(true);
+  // Client Unified Preferences Hub
+  const [tripPreferences, setTripPreferences] = useState(DEFAULT_CHAUFFEUR_PREFERENCES);
+  const [prefSaveStatus, setPrefSaveStatus] = useState(false);
+
+  useEffect(() => {
+    (async () => {
+      try {
+        const raw = await AsyncStorage.getItem(PREFERENCES_STORAGE_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          setTripPreferences((prev) => ({ ...prev, ...parsed }));
+        }
+      } catch (e) {}
+    })();
+  }, []);
+
+  const handleTogglePreference = async (key) => {
+    const updated = {
+      ...tripPreferences,
+      [key]: !tripPreferences[key],
+    };
+    setTripPreferences(updated);
+    setPrefSaveStatus(true);
+    setTimeout(() => setPrefSaveStatus(false), 2000);
+    try {
+      await AsyncStorage.setItem(PREFERENCES_STORAGE_KEY, JSON.stringify(updated));
+      api.post('/user/preferences', { preferences: updated }).catch(() => {});
+    } catch (e) {}
+  };
 
   // Edit Profile Screen / Modal State (Screenshot 1)
   const [editProfileVisible, setEditProfileVisible] = useState(false);
@@ -371,7 +413,7 @@ export default function ProfileScreen({ navigation, route }) {
               <Ionicons name="arrow-back" size={22} color={isDark ? '#ffffff' : '#0f172a'} />
             </TouchableOpacity>
           )}
-          <Text style={{ color: isDark ? '#ffffff' : '#0f172a' }} className="font-semibold text-xl tracking-tight">
+          <Text style={{ color: isDark ? '#ffffff' : '#0f172a' , letterSpacing: -0.5 }} className="font-semibold text-xl">
             Account
           </Text>
         </View>
@@ -424,7 +466,7 @@ export default function ProfileScreen({ navigation, route }) {
               </TouchableOpacity>
 
               <View className="flex-1 ml-3">
-                <Text style={{ color: isDark ? '#ffffff' : '#0f172a' }} className="font-semibold text-lg tracking-tight" numberOfLines={1}>
+                <Text style={{ color: isDark ? '#ffffff' : '#0f172a' , letterSpacing: -0.45 }} className="font-semibold text-lg" numberOfLines={1}>
                   {user?.name || editName || 'Oga Babatunde'}
                 </Text>
                 <Text style={{ color: isDark ? '#94a3b8' : '#64748b' }} className="text-xs mt-0.5">
@@ -620,7 +662,7 @@ export default function ProfileScreen({ navigation, route }) {
           </View>
         </View>
 
-        {/* Secondary Account Shortcuts (Browse Drivers, Gift Funds, Loyalty) */}
+        {/* Secondary Account Shortcuts (Browse Drivers, Loyalty) */}
         <View className="flex-row space-x-2.5 mb-5">
           <TouchableOpacity
             className="flex-1"
@@ -641,29 +683,6 @@ export default function ProfileScreen({ navigation, route }) {
               </View>
               <Text style={{ color: isDark ? '#ffffff' : '#0f172a' }} className="font-semibold text-xs">
                 Drivers
-              </Text>
-            </View>
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            className="flex-1"
-            onPress={() => navigation.navigate('GiftFunds')}
-          >
-            <View
-              style={{
-                backgroundColor: isDark ? '#121927' : '#ffffff',
-                borderColor: isDark ? '#1e293b' : '#e2e8f0',
-              }}
-              className="border rounded-2xl p-3 items-center shadow-sm"
-            >
-              <View 
-                style={{ backgroundColor: isDark ? 'rgba(16, 185, 129, 0.15)' : '#ecfdf5', borderColor: isDark ? 'rgba(16, 185, 129, 0.3)' : '#a7f3d0' }}
-                className="w-10 h-10 rounded-xl border items-center justify-center mb-1.5"
-              >
-                <Ionicons name="gift" size={19} color="#10b981" />
-              </View>
-              <Text style={{ color: isDark ? '#ffffff' : '#0f172a' }} className="font-semibold text-xs">
-                Gift Funds
               </Text>
             </View>
           </TouchableOpacity>
@@ -692,11 +711,24 @@ export default function ProfileScreen({ navigation, route }) {
           </TouchableOpacity>
         </View>
 
-        {/* 6. CLIENT PREFERENCES */}
+        {/* 6. UNIFIED TRIP & CHAUFFEUR PREFERENCES HUB */}
         <View className="mb-5">
-          <Text style={{ color: isDark ? '#ffffff' : '#0f172a' }} className="font-normal text-sm tracking-tight mb-2.5 px-1">
-            Trip & Chauffeur Preferences
-          </Text>
+          <View className="flex-row items-center justify-between mb-2 px-1">
+            <View className="flex-1 mr-2">
+              <Text style={{ color: isDark ? '#ffffff' : '#0f172a' , letterSpacing: -0.35 }} className="font-bold text-sm">
+                Trip & Driver Preferences
+              </Text>
+              <Text className="text-slate-400 text-[11px] mt-0.5">
+                Mandatory cabin & service standards. All matched drivers must adhere to these.
+              </Text>
+            </View>
+            {prefSaveStatus && (
+              <View className="flex-row items-center bg-emerald-500/10 border border-emerald-500/30 px-2 py-0.5 rounded-full">
+                <Ionicons name="checkmark-circle" size={12} color="#10b981" style={{ marginRight: 4 }} />
+                <Text className="text-emerald-500 font-bold text-[10px]">Saved</Text>
+              </View>
+            )}
+          </View>
 
           <View
             style={{
@@ -705,41 +737,232 @@ export default function ProfileScreen({ navigation, route }) {
             }}
             className="border rounded-3xl p-4 shadow-sm"
           >
-            <View className="flex-row items-center justify-between border-b border-slate-700/20 pb-3 mb-3">
-              <View className="flex-1 pr-3">
-                <Text style={{ color: isDark ? '#ffffff' : '#0f172a' }} className="font-normal text-xs">
-                  Quiet Ride Preferred
-                </Text>
+            {/* Section 1: Cabin Comfort */}
+            <Text style={{ letterSpacing: 0.5 }} className="text-slate-400 font-bold text-[10px] uppercase mb-2.5">
+              Cabin Comfort & Climate
+            </Text>
+
+            {/* 1. AC Always On */}
+            <View className="flex-row items-center justify-between border-b border-slate-700/15 pb-3 mb-3">
+              <View className="flex-1 pr-3 flex-row items-center">
+                <View className="w-8 h-8 rounded-lg bg-emerald-500/10 items-center justify-center mr-2.5">
+                  <Ionicons name="snow" size={16} color="#10b981" />
+                </View>
+                <View className="flex-1">
+                  <Text style={{ color: isDark ? '#ffffff' : '#0f172a' }} className="font-semibold text-xs">
+                    Air Conditioning Mandatory (AC On)
+                  </Text>
+                  <Text className="text-slate-400 text-[10px] mt-0.5">
+                    Driver must maintain cool AC throughout trip
+                  </Text>
+                </View>
               </View>
               <Switch
-                value={ridePref}
-                onValueChange={setRidePref}
+                value={!!tripPreferences.acPreferred}
+                onValueChange={() => handleTogglePreference('acPreferred')}
                 trackColor={{ false: '#475569', true: '#10b981' }}
               />
             </View>
 
-            <View className="flex-row items-center justify-between border-b border-slate-700/20 pb-3 mb-3">
-              <View className="flex-1 pr-3">
-                <Text style={{ color: isDark ? '#ffffff' : '#0f172a' }} className="font-normal text-xs">
-                  Auto-Share Live Trip Status
-                </Text>
+            {/* 2. Quiet Cabin */}
+            <View className="flex-row items-center justify-between border-b border-slate-700/15 pb-3 mb-3">
+              <View className="flex-1 pr-3 flex-row items-center">
+                <View className="w-8 h-8 rounded-lg bg-emerald-500/10 items-center justify-center mr-2.5">
+                  <Ionicons name="volume-mute" size={16} color="#10b981" />
+                </View>
+                <View className="flex-1">
+                  <Text style={{ color: isDark ? '#ffffff' : '#0f172a' }} className="font-semibold text-xs">
+                    Quiet Ride (Minimal Conversation)
+                  </Text>
+                  <Text className="text-slate-400 text-[10px] mt-0.5">
+                    Peaceful cabin with no loud phone calls or radio
+                  </Text>
+                </View>
               </View>
               <Switch
-                value={tripPref}
-                onValueChange={setTripPref}
+                value={!!tripPreferences.quietRide}
+                onValueChange={() => handleTogglePreference('quietRide')}
                 trackColor={{ false: '#475569', true: '#10b981' }}
               />
             </View>
 
+            {/* 3. Non-Smoking Vehicle */}
+            <View className="flex-row items-center justify-between border-b border-slate-700/15 pb-3 mb-3">
+              <View className="flex-1 pr-3 flex-row items-center">
+                <View className="w-8 h-8 rounded-lg bg-emerald-500/10 items-center justify-center mr-2.5">
+                  <Ionicons name="ban" size={16} color="#10b981" />
+                </View>
+                <View className="flex-1">
+                  <Text style={{ color: isDark ? '#ffffff' : '#0f172a' }} className="font-semibold text-xs">
+                    Strictly Non-Smoking
+                  </Text>
+                  <Text className="text-slate-400 text-[10px] mt-0.5">
+                    100% smoke-free cabin and fresh interior
+                  </Text>
+                </View>
+              </View>
+              <Switch
+                value={!!tripPreferences.nonSmoking}
+                onValueChange={() => handleTogglePreference('nonSmoking')}
+                trackColor={{ false: '#475569', true: '#10b981' }}
+              />
+            </View>
+
+            {/* 4. Luggage Assistance */}
+            <View className="flex-row items-center justify-between border-b border-slate-700/15 pb-3 mb-3">
+              <View className="flex-1 pr-3 flex-row items-center">
+                <View className="w-8 h-8 rounded-lg bg-emerald-500/10 items-center justify-center mr-2.5">
+                  <Ionicons name="briefcase" size={16} color="#10b981" />
+                </View>
+                <View className="flex-1">
+                  <Text style={{ color: isDark ? '#ffffff' : '#0f172a' }} className="font-semibold text-xs">
+                    Luggage Assistance Required
+                  </Text>
+                  <Text className="text-slate-400 text-[10px] mt-0.5">
+                    Driver assists with loading and unloading luggage
+                  </Text>
+                </View>
+              </View>
+              <Switch
+                value={!!tripPreferences.luggageAssistance}
+                onValueChange={() => handleTogglePreference('luggageAssistance')}
+                trackColor={{ false: '#475569', true: '#10b981' }}
+              />
+            </View>
+
+            {/* 5. Highway & Express Route */}
+            <View className="flex-row items-center justify-between border-b border-slate-700/15 pb-3 mb-3">
+              <View className="flex-1 pr-3 flex-row items-center">
+                <View className="w-8 h-8 rounded-lg bg-emerald-500/10 items-center justify-center mr-2.5">
+                  <Ionicons name="navigate-circle" size={16} color="#10b981" />
+                </View>
+                <View className="flex-1">
+                  <Text style={{ color: isDark ? '#ffffff' : '#0f172a' }} className="font-semibold text-xs">
+                    Express & Highway Corridors
+                  </Text>
+                  <Text className="text-slate-400 text-[10px] mt-0.5">
+                    Prioritize fast bypasses and toll routes
+                  </Text>
+                </View>
+              </View>
+              <Switch
+                value={!!tripPreferences.highwayPreferred}
+                onValueChange={() => handleTogglePreference('highwayPreferred')}
+                trackColor={{ false: '#475569', true: '#10b981' }}
+              />
+            </View>
+
+            {/* Section 2: Chauffeur & Standards */}
+            <Text style={{ letterSpacing: 0.5 }} className="text-slate-400 font-bold text-[10px] uppercase mb-2.5 mt-2">
+              Chauffeur & Account Standards
+            </Text>
+
+            {/* 6. Executive Suited Chauffeur */}
+            <View className="flex-row items-center justify-between border-b border-slate-700/15 pb-3 mb-3">
+              <View className="flex-1 pr-3 flex-row items-center">
+                <View className="w-8 h-8 rounded-lg bg-emerald-500/10 items-center justify-center mr-2.5">
+                  <Ionicons name="shirt" size={16} color="#10b981" />
+                </View>
+                <View className="flex-1">
+                  <Text style={{ color: isDark ? '#ffffff' : '#0f172a' }} className="font-semibold text-xs">
+                    Executive Suited Chauffeur
+                  </Text>
+                  <Text className="text-slate-400 text-[10px] mt-0.5">
+                    Driver in formal executive business suit
+                  </Text>
+                </View>
+              </View>
+              <Switch
+                value={!!tripPreferences.executiveSuited}
+                onValueChange={() => handleTogglePreference('executiveSuited')}
+                trackColor={{ false: '#475569', true: '#10b981' }}
+              />
+            </View>
+
+            {/* 7. Security Trained */}
+            <View className="flex-row items-center justify-between border-b border-slate-700/15 pb-3 mb-3">
+              <View className="flex-1 pr-3 flex-row items-center">
+                <View className="w-8 h-8 rounded-lg bg-emerald-500/10 items-center justify-center mr-2.5">
+                  <Ionicons name="shield-checkmark" size={16} color="#10b981" />
+                </View>
+                <View className="flex-1">
+                  <Text style={{ color: isDark ? '#ffffff' : '#0f172a' }} className="font-semibold text-xs">
+                    Security-Trained Chauffeur
+                  </Text>
+                  <Text className="text-slate-400 text-[10px] mt-0.5">
+                    Certified close-protection and defensive driving
+                  </Text>
+                </View>
+              </View>
+              <Switch
+                value={!!tripPreferences.securityTrained}
+                onValueChange={() => handleTogglePreference('securityTrained')}
+                trackColor={{ false: '#475569', true: '#10b981' }}
+              />
+            </View>
+
+            {/* 8. Female Driver Preference */}
+            <View className="flex-row items-center justify-between border-b border-slate-700/15 pb-3 mb-3">
+              <View className="flex-1 pr-3 flex-row items-center">
+                <View className="w-8 h-8 rounded-lg bg-emerald-500/10 items-center justify-center mr-2.5">
+                  <Ionicons name="woman" size={16} color="#10b981" />
+                </View>
+                <View className="flex-1">
+                  <Text style={{ color: isDark ? '#ffffff' : '#0f172a' }} className="font-semibold text-xs">
+                    Female Driver Priority
+                  </Text>
+                  <Text className="text-slate-400 text-[10px] mt-0.5">
+                    Match with verified female chauffeurs when available
+                  </Text>
+                </View>
+              </View>
+              <Switch
+                value={!!tripPreferences.femaleDriverOnly}
+                onValueChange={() => handleTogglePreference('femaleDriverOnly')}
+                trackColor={{ false: '#475569', true: '#10b981' }}
+              />
+            </View>
+
+            {/* 9. Pet Friendly */}
+            <View className="flex-row items-center justify-between border-b border-slate-700/15 pb-3 mb-3">
+              <View className="flex-1 pr-3 flex-row items-center">
+                <View className="w-8 h-8 rounded-lg bg-emerald-500/10 items-center justify-center mr-2.5">
+                  <Ionicons name="paw" size={16} color="#10b981" />
+                </View>
+                <View className="flex-1">
+                  <Text style={{ color: isDark ? '#ffffff' : '#0f172a' }} className="font-semibold text-xs">
+                    Pet-Friendly Ride
+                  </Text>
+                  <Text className="text-slate-400 text-[10px] mt-0.5">
+                    Allow domestic companion pets and carriers
+                  </Text>
+                </View>
+              </View>
+              <Switch
+                value={!!tripPreferences.petFriendly}
+                onValueChange={() => handleTogglePreference('petFriendly')}
+                trackColor={{ false: '#475569', true: '#10b981' }}
+              />
+            </View>
+
+            {/* 10. Corporate Business Account */}
             <View className="flex-row items-center justify-between">
-              <View className="flex-1 pr-3">
-                <Text style={{ color: isDark ? '#ffffff' : '#0f172a' }} className="font-normal text-xs">
-                  Corporate Business Account
-                </Text>
+              <View className="flex-1 pr-3 flex-row items-center">
+                <View className="w-8 h-8 rounded-lg bg-emerald-500/10 items-center justify-center mr-2.5">
+                  <Ionicons name="business" size={16} color="#10b981" />
+                </View>
+                <View className="flex-1">
+                  <Text style={{ color: isDark ? '#ffffff' : '#0f172a' }} className="font-semibold text-xs">
+                    Corporate Business Billing
+                  </Text>
+                  <Text className="text-slate-400 text-[10px] mt-0.5">
+                    Generate corporate expense invoices & tax receipts
+                  </Text>
+                </View>
               </View>
               <Switch
-                value={corporateAccount}
-                onValueChange={setCorporateAccount}
+                value={!!tripPreferences.corporateAccount}
+                onValueChange={() => handleTogglePreference('corporateAccount')}
                 trackColor={{ false: '#475569', true: '#10b981' }}
               />
             </View>
@@ -774,7 +997,7 @@ export default function ProfileScreen({ navigation, route }) {
 
         {/* 8. SETTINGS & CLIENT SUPPORT (KYC moved inside Profile Edit screen) */}
         <View className="mb-6">
-          <Text style={{ color: isDark ? '#ffffff' : '#0f172a' }} className="font-normal text-sm tracking-tight mb-2.5 px-1">
+          <Text style={{ color: isDark ? '#ffffff' : '#0f172a' , letterSpacing: -0.35 }} className="font-normal text-sm mb-2.5 px-1">
             Security & Support
           </Text>
 
@@ -829,7 +1052,7 @@ export default function ProfileScreen({ navigation, route }) {
             onPress={handleLogout}
           >
             <Ionicons name="log-out-outline" size={18} color="#ef4444" />
-            <Text className="text-red-500 font-semibold text-xs uppercase tracking-wider ml-2">
+            <Text style={{ letterSpacing: 0.6 }} className="text-red-500 font-semibold text-xs uppercase ml-2">
               Sign Out
             </Text>
           </TouchableOpacity>
@@ -1046,7 +1269,7 @@ export default function ProfileScreen({ navigation, route }) {
                 onPress={handleSaveField}
                 className="flex-1 py-3 rounded-xl bg-emerald-500 active:bg-emerald-600 items-center shadow-md shadow-emerald-500/20"
               >
-                <Text className="text-white font-bold text-xs uppercase tracking-wider">
+                <Text style={{ letterSpacing: 0.6 }} className="text-white font-bold text-xs uppercase">
                   Save
                 </Text>
               </TouchableOpacity>
@@ -1115,7 +1338,7 @@ export default function ProfileScreen({ navigation, route }) {
                   </View>
                 </View>
 
-                <Text style={{ color: isDark ? '#ffffff' : '#0f172a' }} className="font-bold text-2xl tracking-tight mb-2">
+                <Text style={{ color: isDark ? '#ffffff' : '#0f172a' , letterSpacing: -0.6 }} className="font-bold text-2xl mb-2">
                   Verify your identity
                 </Text>
                 <Text style={{ color: isDark ? '#94a3b8' : '#64748b' }} className="text-sm leading-5 mb-8">
@@ -1164,7 +1387,7 @@ export default function ProfileScreen({ navigation, route }) {
           {verifyStep === 2 && (
             <View className="flex-1 px-5 pt-8 justify-between pb-8">
               <View>
-                <Text style={{ color: isDark ? '#ffffff' : '#0f172a' }} className="font-bold text-xl tracking-tight mb-6">
+                <Text style={{ color: isDark ? '#ffffff' : '#0f172a' , letterSpacing: -0.5 }} className="font-bold text-xl mb-6">
                   Which country issued your ID?
                 </Text>
 
@@ -1203,7 +1426,7 @@ export default function ProfileScreen({ navigation, route }) {
           {verifyStep === 3 && (
             <View className="flex-1 px-5 pt-8 justify-between pb-8">
               <View>
-                <Text style={{ color: isDark ? '#ffffff' : '#0f172a' }} className="font-bold text-xl tracking-tight mb-2">
+                <Text style={{ color: isDark ? '#ffffff' : '#0f172a' , letterSpacing: -0.5 }} className="font-bold text-xl mb-2">
                   Select ID type
                 </Text>
                 <Text style={{ color: isDark ? '#94a3b8' : '#64748b' }} className="text-xs mb-6">
@@ -1265,7 +1488,7 @@ export default function ProfileScreen({ navigation, route }) {
           {verifyStep === 4 && (
             <View className="flex-1 px-5 pt-8 justify-between pb-8">
               <View className="items-center">
-                <Text style={{ color: isDark ? '#ffffff' : '#0f172a' }} className="font-bold text-xl tracking-tight mb-2 text-center">
+                <Text style={{ color: isDark ? '#ffffff' : '#0f172a' , letterSpacing: -0.5 }} className="font-bold text-xl mb-2 text-center">
                   Capture your document
                 </Text>
                 <Text style={{ color: isDark ? '#94a3b8' : '#64748b' }} className="text-xs text-center mb-6 max-w-xs">
@@ -1356,7 +1579,7 @@ export default function ProfileScreen({ navigation, route }) {
           {verifyStep === 5 && (
             <View className="flex-1 px-5 pt-8 justify-between pb-8">
               <View className="items-center">
-                <Text style={{ color: isDark ? '#ffffff' : '#0f172a' }} className="font-bold text-xl tracking-tight mb-2 text-center">
+                <Text style={{ color: isDark ? '#ffffff' : '#0f172a' , letterSpacing: -0.5 }} className="font-bold text-xl mb-2 text-center">
                   Take a quick selfie
                 </Text>
                 <Text style={{ color: isDark ? '#94a3b8' : '#64748b' }} className="text-xs text-center mb-6 max-w-xs">
@@ -1428,7 +1651,7 @@ export default function ProfileScreen({ navigation, route }) {
                 <View className="w-24 h-24 rounded-full bg-emerald-500/15 border-2 border-emerald-500 items-center justify-center mb-6">
                   <Ionicons name="checkmark-done" size={48} color="#10b981" />
                 </View>
-                <Text style={{ color: isDark ? '#ffffff' : '#0f172a' }} className="font-bold text-2xl tracking-tight text-center mb-2">
+                <Text style={{ color: isDark ? '#ffffff' : '#0f172a' , letterSpacing: -0.6 }} className="font-bold text-2xl text-center mb-2">
                   Identity Verified!
                 </Text>
                 <Text style={{ color: isDark ? '#94a3b8' : '#64748b' }} className="text-sm text-center max-w-xs leading-5">
@@ -1473,7 +1696,7 @@ export default function ProfileScreen({ navigation, route }) {
                   <Ionicons name="headset" size={22} color="#10b981" />
                 </View>
                 <View>
-                  <Text style={{ color: isDark ? '#ffffff' : '#0f172a' }} className="text-lg font-semibold tracking-tight">
+                  <Text style={{ color: isDark ? '#ffffff' : '#0f172a' , letterSpacing: -0.45 }} className="text-lg font-semibold">
                     Client Concierge Desk
                   </Text>
                   <View className="flex-row items-center mt-0.5">
@@ -1498,8 +1721,8 @@ export default function ProfileScreen({ navigation, route }) {
               <TouchableOpacity
                 onPress={() => {
                   setConciergeModalVisible(false);
-                  Linking.openURL('tel:+2348006423748').catch(() =>
-                    Alert.alert('Phone Dial Error', 'Could not launch dialer for +234 800-OGA-HELP')
+                  Linking.openURL('tel:08054044980').catch(() =>
+                    Alert.alert('Phone Dial Error', 'Could not launch dialer for 0805 404 4980')
                   );
                 }}
                 className="p-4 rounded-2xl bg-emerald-500 active:bg-emerald-600 flex-row items-center justify-between shadow-md shadow-emerald-500/20"
@@ -1510,7 +1733,7 @@ export default function ProfileScreen({ navigation, route }) {
                   </View>
                   <View>
                     <Text className="text-white font-bold text-sm">Direct Phone Hotline</Text>
-                    <Text className="text-white/90 text-xs font-mono font-bold">+234 800-OGA-HELP (Toll-Free)</Text>
+                    <Text className="text-white/90 text-xs font-mono font-bold">0805 404 4980 (Toll-Free)</Text>
                   </View>
                 </View>
                 <Ionicons name="chevron-forward" size={18} color="#ffffff" />

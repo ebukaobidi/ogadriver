@@ -9,16 +9,20 @@ import {
   KeyboardAvoidingView,
   Platform,
   ScrollView,
-  Image
+  Image,
+  StyleSheet
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useTheme } from '../../context/ThemeContext';
 import { useCountry } from '../../context/CountryContext';
 import { authService } from '../../api/api';
+import OnboardingHeader from '../../components/OnboardingHeader';
 
-export default function DriverRegisterScreen({ navigation }) {
-  const { isDark } = useTheme();
+export default function DriverRegisterScreen({ navigation, route }) {
+  // Onboarding is intentionally ALWAYS light — calm, simple, and consistent
+  // across all three steps regardless of the app's theme setting.
+  const isDark = false;
   const { updateCountry } = useCountry();
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
@@ -29,19 +33,19 @@ export default function DriverRegisterScreen({ navigation }) {
   const [referralCode, setReferralCode] = useState('');
   const [loading, setLoading] = useState(false);
   const [showCountryPicker, setShowCountryPicker] = useState(false);
-  const [selectedCountry, setSelectedCountry] = useState({ code: '+234', flag: '🇳🇬', name: 'Nigeria' });
-  const [agreedToTerms, setAgreedToTerms] = useState(true);
+  const [selectedCountry, setSelectedCountry] = useState({ code: '+234', iso: 'NG', flag: '🇳🇬', name: 'Nigeria', currency: 'NGN' });
+  const [agreedToTerms, setAgreedToTerms] = useState(false);
 
   const countries = [
-    { code: '+234', flag: '🇳🇬', name: 'Nigeria' },
-    { code: '+233', flag: '🇬🇭', name: 'Ghana' },
-    { code: '+254', flag: '🇰🇪', name: 'Kenya' },
-    { code: '+27', flag: '🇿🇦', name: 'South Africa' },
-    { code: '+44', flag: '🇬🇧', name: 'United Kingdom' },
-    { code: '+1', flag: '🇺🇸', name: 'United States' },
+    { code: '+234', iso: 'NG', flag: '🇳🇬', name: 'Nigeria', currency: 'NGN' },
+    { code: '+233', iso: 'GH', flag: '🇬🇭', name: 'Ghana', currency: 'GHS' },
+    { code: '+254', iso: 'KE', flag: '🇰🇪', name: 'Kenya', currency: 'KES' },
+    { code: '+27', iso: 'ZA', flag: '🇿🇦', name: 'South Africa', currency: 'ZAR' },
+    { code: '+44', iso: 'GB', flag: '🇬🇧', name: 'United Kingdom', currency: 'GBP' },
+    { code: '+1', iso: 'US', flag: '🇺🇸', name: 'United States', currency: 'USD' },
   ];
 
-  const themeStyles = {
+  const colors = {
     screenBg: isDark ? '#090d16' : '#ffffff',
     cardBg: isDark ? '#121927' : '#f8fafc',
     cardBorder: isDark ? '#1e293b' : '#e2e8f0',
@@ -49,7 +53,7 @@ export default function DriverRegisterScreen({ navigation }) {
     primaryText: isDark ? '#ffffff' : '#0f172a',
     subText: isDark ? '#94a3b8' : '#64748b',
     brandGreen: isDark ? '#00e588' : '#059669',
-    inputBg: isDark ? '#12192b' : '#f8fafc',
+    inputBg: isDark ? '#12192b' : '#ffffff',
     inputBorder: isDark ? '#1e293b' : '#cbd5e1',
     headerBtnBg: isDark ? '#0f172a' : '#f1f5f9',
     headerBtnBorder: isDark ? '#1e293b' : '#e2e8f0',
@@ -84,349 +88,385 @@ export default function DriverRegisterScreen({ navigation }) {
     try {
       setLoading(true);
       if (updateCountry) {
-        await updateCountry(selectedCountry.name || selectedCountry.code);
+        await updateCountry(selectedCountry.name || selectedCountry.code).catch(() => {});
       }
-      // Construct registration payload
       const payload = {
         name: name.trim(),
-        email: email.trim(),
-        phone: `${selectedCountry.code}${phone.replace(/^0+/, '')}`,
+        email: email.trim().toLowerCase(),
+        phone: `${selectedCountry.code}${phone.trim().replace(/^0+/, '')}`,
         password,
         role: 'driver',
+        country: selectedCountry?.iso || 'NG',
+        currency: selectedCountry?.currency || 'NGN',
         referral_code: referralCode.trim() || null,
       };
 
-      // Call API register endpoint (with graceful fallback for demo/offline preview)
-      const res = await authService.register(payload).catch(() => null);
-      
-      // Navigate to Step 2 (Vehicle & Work Profile Status)
+      const res = await authService.register(payload);
+
       navigation.navigate('DriverStatus', {
-        registeredUser: payload
+        registeredUser: res?.user || payload,
+        onLogin: route?.params?.onLogin
       });
     } catch (error) {
       console.error('Registration Error:', error);
-      Alert.alert('Registration Notice', error.response?.data?.message || 'Proceeding to driver vehicle & credentials setup.');
-      navigation.navigate('DriverStatus', {
-        registeredUser: { name, email, phone }
-      });
+      let errMsg = 'Could not create your account. Please check your details.';
+      const resData = error.response?.data;
+      if (typeof resData?.message === 'string' && resData.message.trim()) {
+        errMsg = resData.message;
+      } else if (resData?.errors && typeof resData.errors === 'object') {
+        const list = Object.values(resData.errors).flat();
+        if (list.length > 0 && typeof list[0] === 'string') errMsg = list[0];
+      } else if (typeof resData === 'string' && resData.trim() && !resData.startsWith('<')) {
+        errMsg = resData;
+      } else if (typeof error.message === 'string' && error.message.trim()) {
+        errMsg = error.message;
+      }
+      Alert.alert('Registration Failed', String(errMsg));
     } finally {
       setLoading(false);
     }
   };
 
   return (
-    <SafeAreaView style={{ flex: 1, backgroundColor: themeStyles.screenBg }}>
+    <SafeAreaView style={{ flex: 1, backgroundColor: colors.screenBg }}>
       <KeyboardAvoidingView 
-        behavior={Platform.OS === 'ios' ? 'padding' : 'height'} 
-        className="flex-1"
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined} 
+        style={{ flex: 1 }}
       >
-        <ScrollView contentContainerStyle={{ flexGrow: 1 }} keyboardShouldPersistTaps="handled">
-          <View className="flex-1 px-6 pb-12 pt-8">
-            
-            {/* Top Navigation Row */}
-            <View className="flex-row items-center justify-between mb-6">
-              <TouchableOpacity 
-                onPress={() => navigation.navigate('Login')}
-                style={{ backgroundColor: themeStyles.headerBtnBg, borderColor: themeStyles.headerBtnBorder }}
-                className="px-3 py-1.5 rounded-xl border flex-row items-center"
-              >
-                <Text style={{ color: themeStyles.primaryText }} className="text-xs font-normal">Sign In</Text>
-              </TouchableOpacity>
-              <View className="flex-row items-center">
-                <View className="w-2 h-2 rounded-full bg-emerald-500 mr-2" />
-                <Text style={{ color: themeStyles.brandGreen }} className="text-xs font-black uppercase tracking-wider">
-                  Driver Partner Sign Up
-                </Text>
-              </View>
-            </View>
+        <ScrollView
+          contentContainerStyle={{ flexGrow: 1, paddingHorizontal: 24, paddingTop: 12, paddingBottom: 48 }}
+          keyboardShouldPersistTaps="handled"
+          showsVerticalScrollIndicator={false}
+        >
+          {/* Aligned onboarding header: back to Sign In + step progress */}
+          <OnboardingHeader
+            step={1}
+            title="Create your account"
+            subtitle="Drive & earn on your terms"
+            onBack={() => navigation.navigate('Login')}
+          />
 
-            {/* Logo Section */}
-            <View className="items-center mb-6">
-              <Image 
-                source={require('../../../assets/logo.png')} 
-                style={{ width: 180, height: 55, resizeMode: 'contain' }}
-                className="mb-1"
+          {/* Logo Section */}
+          <View style={{ alignItems: 'center', marginBottom: 24, marginTop: 8 }}>
+            <Image
+              source={require('../../../assets/logo.png')}
+              style={{ width: 180, height: 55 }}
+              resizeMode="contain"
+            />
+            <Text style={{ fontSize: 11, fontWeight: '800', color: colors.brandGreen, textTransform: 'uppercase', letterSpacing: 3, marginTop: 6 }}>
+              Driver Partner
+            </Text>
+          </View>
+
+          {/* Welcome Text — short and calm; the header already shows the step */}
+          <View style={{ marginBottom: 20 }}>
+            <Text style={{ color: colors.subText, fontSize: 13, marginTop: 4, lineHeight: 19 }}>
+              Takes about 3 minutes. Drive, earn on scheduled hires, and keep 100% of your earnings with 0% platform commission.
+            </Text>
+          </View>
+
+          {/* Input Forms Card */}
+          <View 
+            style={{
+              backgroundColor: colors.cardBg,
+              borderColor: colors.cardBorder,
+              borderWidth: 1,
+              borderRadius: 24,
+              padding: 20,
+              marginBottom: 24
+            }}
+          >
+            {/* Full Legal Name */}
+            <View style={{ marginBottom: 16 }}>
+              <Text style={{ color: colors.primaryText, fontSize: 12, fontWeight: '700', textTransform: 'uppercase', marginBottom: 6 }}>
+                Full Legal Name (as on Driver's License)
+              </Text>
+              <TextInput
+                style={{
+                  backgroundColor: colors.inputBg,
+                  borderColor: colors.inputBorder,
+                  color: colors.primaryText,
+                  borderWidth: 1,
+                  borderRadius: 12,
+                  paddingHorizontal: 16,
+                  paddingVertical: 14,
+                  fontSize: 15,
+                  fontWeight: '600'
+                }}
+                placeholder="e.g. Chukwuemeka Babatunde Obi"
+                placeholderTextColor={colors.subText}
+                value={name}
+                onChangeText={setName}
+                autoCapitalize="words"
               />
-              <Text style={{ color: themeStyles.primaryText }} className="text-2xl font-black mt-2 tracking-widest">
-                OgaDriver
-              </Text>
-              <Text style={{ color: themeStyles.brandGreen }} className="font-extrabold text-[11px] tracking-[0.3em] uppercase">
-                PARTNER OPERATIVE
-              </Text>
             </View>
 
-            {/* Step 1 Progress Pill */}
-            <View 
-              style={{ backgroundColor: themeStyles.cardBg, borderColor: themeStyles.cardBorder, borderWidth: 1 }}
-              className="rounded-2xl p-3.5 mb-6 flex-row items-center justify-between shadow-sm"
-            >
-              <View className="flex-row items-center">
-                <View 
-                  style={{ backgroundColor: themeStyles.brandGreen }}
-                  className="w-7 h-7 rounded-full items-center justify-center mr-3"
+            {/* Email Address */}
+            <View style={{ marginBottom: 16 }}>
+              <Text style={{ color: colors.primaryText, fontSize: 12, fontWeight: '700', textTransform: 'uppercase', marginBottom: 6 }}>
+                Email Address
+              </Text>
+              <TextInput
+                style={{
+                  backgroundColor: colors.inputBg,
+                  borderColor: colors.inputBorder,
+                  color: colors.primaryText,
+                  borderWidth: 1,
+                  borderRadius: 12,
+                  paddingHorizontal: 16,
+                  paddingVertical: 14,
+                  fontSize: 15,
+                  fontWeight: '600'
+                }}
+                placeholder="driver@ogadriver.ng"
+                placeholderTextColor={colors.subText}
+                value={email}
+                onChangeText={setEmail}
+                keyboardType="email-address"
+                autoCapitalize="none"
+              />
+            </View>
+
+            {/* Phone Input with Country Code Dropdown */}
+            <View style={{ marginBottom: 16, position: 'relative', zIndex: 50 }}>
+              <Text style={{ color: colors.primaryText, fontSize: 12, fontWeight: '700', textTransform: 'uppercase', marginBottom: 6 }}>
+                Phone Number
+              </Text>
+              <View 
+                style={{
+                  backgroundColor: colors.inputBg,
+                  borderColor: colors.inputBorder,
+                  borderWidth: 1,
+                  borderRadius: 12,
+                  padding: 4,
+                  flexDirection: 'row',
+                  alignItems: 'center'
+                }}
+              >
+                <TouchableOpacity 
+                  style={{
+                    backgroundColor: isDark ? '#1e293b' : '#e2e8f0',
+                    borderColor: colors.inputBorder,
+                    borderWidth: 1,
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    paddingHorizontal: 12,
+                    paddingVertical: 10,
+                    borderRadius: 8
+                  }}
+                  onPress={() => setShowCountryPicker(!showCountryPicker)}
+                  activeOpacity={0.7}
                 >
-                  <Text className="text-slate-950 font-black text-xs">1</Text>
-                </View>
-                <View>
-                  <Text style={{ color: themeStyles.primaryText }} className="font-bold text-xs">
-                    Step 1 of 3: Personal Information
-                  </Text>
-                  <Text style={{ color: themeStyles.subText }} className="text-[10px]">
-                    Step 2: Vehicle Placement • Step 3: FRSC & Guarantor Vetting
-                  </Text>
-                </View>
-              </View>
-              <Text style={{ color: themeStyles.brandGreen }} className="font-mono text-xs font-bold">33%</Text>
-            </View>
+                  <Text style={{ fontSize: 16, marginRight: 4 }}>{selectedCountry.flag}</Text>
+                  <Text style={{ color: colors.primaryText, fontWeight: '700', fontSize: 13 }}>{selectedCountry.code}</Text>
+                  <Ionicons name="chevron-down" size={12} color={colors.subText} style={{ marginLeft: 4 }} />
+                </TouchableOpacity>
 
-            {/* Welcome Text */}
-            <View className="mb-6">
-              <Text style={{ color: themeStyles.titleText }} className="text-2xl font-black tracking-tight">
-                Create Partner Account
-              </Text>
-              <Text style={{ color: themeStyles.subText }} className="text-xs mt-1">
-                Drive, earn on scheduled hires, and keep 100% of your earnings with 0% platform commission.
-              </Text>
-            </View>
-
-            {/* Input Forms Card */}
-            <View 
-              style={{
-                backgroundColor: themeStyles.cardBg,
-                borderColor: themeStyles.cardBorder,
-                borderWidth: 1
-              }}
-              className="rounded-3xl p-5 mb-6 shadow-sm space-y-4"
-            >
-              {/* Full Legal Name */}
-              <View>
-                <Text style={{ color: themeStyles.primaryText }} className="text-xs mb-1.5 font-bold uppercase">
-                  Full Legal Name (as on Driver's License)
-                </Text>
                 <TextInput
                   style={{
-                    backgroundColor: themeStyles.inputBg,
-                    borderColor: themeStyles.inputBorder,
-                    color: themeStyles.primaryText,
-                    borderWidth: 1
+                    color: colors.primaryText,
+                    flex: 1,
+                    fontSize: 15,
+                    paddingVertical: 10,
+                    paddingHorizontal: 12,
+                    fontWeight: '600'
                   }}
-                  className="rounded-xl px-4 py-3.5 text-sm font-semibold"
-                  placeholder="e.g. Chukwuemeka Babatunde Obi"
-                  placeholderTextColor={themeStyles.subText}
-                  value={name}
-                  onChangeText={setName}
-                  autoCapitalize="words"
+                  placeholder="800 000 0000"
+                  placeholderTextColor={colors.subText}
+                  value={phone}
+                  onChangeText={setPhone}
+                  keyboardType="phone-pad"
                 />
               </View>
 
-              {/* Email Address */}
-              <View>
-                <Text style={{ color: themeStyles.primaryText }} className="text-xs mb-1.5 font-bold uppercase">
-                  Email Address
-                </Text>
-                <TextInput
-                  style={{
-                    backgroundColor: themeStyles.inputBg,
-                    borderColor: themeStyles.inputBorder,
-                    color: themeStyles.primaryText,
-                    borderWidth: 1
-                  }}
-                  className="rounded-xl px-4 py-3.5 text-sm font-semibold"
-                  placeholder="driver@ogadriver.ng"
-                  placeholderTextColor={themeStyles.subText}
-                  value={email}
-                  onChangeText={setEmail}
-                  keyboardType="email-address"
-                  autoCapitalize="none"
-                />
-              </View>
-
-              {/* Phone Input with Country Code Dropdown */}
-              <View className="relative z-50">
-                <Text style={{ color: themeStyles.primaryText }} className="text-xs mb-1.5 font-bold uppercase">
-                  Phone Number
-                </Text>
+              {/* Country Picker Dropdown */}
+              {showCountryPicker && (
                 <View 
                   style={{
-                    backgroundColor: themeStyles.inputBg,
-                    borderColor: themeStyles.inputBorder,
-                    borderWidth: 1
+                    backgroundColor: colors.cardBg,
+                    borderColor: colors.cardBorder,
+                    borderWidth: 1,
+                    borderRadius: 16,
+                    position: 'absolute',
+                    top: 75,
+                    left: 0,
+                    width: 240,
+                    shadowColor: '#000',
+                    shadowOffset: { width: 0, height: 4 },
+                    shadowOpacity: 0.3,
+                    shadowRadius: 8,
+                    elevation: 10,
+                    zIndex: 99
                   }}
-                  className="flex-row rounded-xl p-1 items-center"
                 >
-                  <TouchableOpacity 
-                    style={{
-                      backgroundColor: isDark ? '#1e293b' : '#e2e8f0',
-                      borderColor: themeStyles.inputBorder
-                    }}
-                    className="flex-row items-center px-3 py-2.5 rounded-lg border"
-                    onPress={() => setShowCountryPicker(!showCountryPicker)}
-                  >
-                    <Text className="text-base mr-1">{selectedCountry.flag}</Text>
-                    <Text style={{ color: themeStyles.primaryText }} className="font-bold text-xs">{selectedCountry.code}</Text>
-                    <Ionicons name="chevron-down" size={12} color={themeStyles.subText} style={{ marginLeft: 4 }} />
-                  </TouchableOpacity>
-
-                  <TextInput
-                    style={{ color: themeStyles.primaryText }}
-                    className="flex-1 text-sm py-2.5 px-3 font-semibold"
-                    placeholder="800 000 0000"
-                    placeholderTextColor={themeStyles.subText}
-                    value={phone}
-                    onChangeText={setPhone}
-                    keyboardType="phone-pad"
-                  />
+                  {countries.map((country, index) => (
+                    <TouchableOpacity 
+                      key={country.code}
+                      style={{
+                        flexDirection: 'row',
+                        alignItems: 'center',
+                        paddingHorizontal: 16,
+                        paddingVertical: 12,
+                        borderBottomColor: colors.cardBorder,
+                        borderBottomWidth: index !== countries.length - 1 ? 1 : 0
+                      }}
+                      onPress={() => {
+                        setSelectedCountry(country);
+                        setShowCountryPicker(false);
+                      }}
+                    >
+                      <Text style={{ fontSize: 18, marginRight: 10 }}>{country.flag}</Text>
+                      <Text style={{ color: colors.primaryText, fontWeight: '500', fontSize: 13, flex: 1 }}>{country.name}</Text>
+                      <Text style={{ color: colors.subText, fontSize: 12, fontWeight: '700' }}>{country.code}</Text>
+                    </TouchableOpacity>
+                  ))}
                 </View>
+              )}
+            </View>
 
-                {/* Country Picker Dropdown */}
-                {showCountryPicker && (
-                  <View 
-                    style={{
-                      backgroundColor: themeStyles.cardBg,
-                      borderColor: themeStyles.cardBorder,
-                      borderWidth: 1
-                    }}
-                    className="absolute top-[75px] left-0 w-60 rounded-2xl shadow-2xl overflow-hidden z-50"
-                  >
-                    {countries.map((country, index) => (
-                      <TouchableOpacity 
-                        key={country.code}
-                        style={{ borderBottomColor: themeStyles.cardBorder, borderBottomWidth: index !== countries.length - 1 ? 1 : 0 }}
-                        className="flex-row items-center px-4 py-3"
-                        onPress={() => {
-                          setSelectedCountry(country);
-                          setShowCountryPicker(false);
-                        }}
-                      >
-                        <Text className="text-lg mr-2.5">{country.flag}</Text>
-                        <Text style={{ color: themeStyles.primaryText }} className="font-medium text-xs flex-1">{country.name}</Text>
-                        <Text style={{ color: themeStyles.subText }} className="text-xs font-bold font-mono">{country.code}</Text>
-                      </TouchableOpacity>
-                    ))}
-                  </View>
-                )}
-              </View>
-
-              {/* Password */}
-              <View>
-                <Text style={{ color: themeStyles.primaryText }} className="text-xs mb-1.5 font-bold uppercase">
-                  Password
-                </Text>
-                <View 
-                  style={{
-                    backgroundColor: themeStyles.inputBg,
-                    borderColor: themeStyles.inputBorder,
-                    borderWidth: 1
-                  }}
-                  className="flex-row items-center rounded-xl px-4"
-                >
-                  <TextInput
-                    style={{ color: themeStyles.primaryText }}
-                    className="flex-1 py-3.5 text-sm font-semibold"
-                    placeholder="Min. 6 characters"
-                    placeholderTextColor={themeStyles.subText}
-                    value={password}
-                    onChangeText={setPassword}
-                    secureTextEntry={!showPassword}
-                  />
-                  <TouchableOpacity onPress={() => setShowPassword(!showPassword)}>
-                    <Ionicons name={showPassword ? "eye-off-outline" : "eye-outline"} size={18} color={themeStyles.subText} />
-                  </TouchableOpacity>
-                </View>
-              </View>
-
-              {/* Confirm Password */}
-              <View>
-                <Text style={{ color: themeStyles.primaryText }} className="text-xs mb-1.5 font-bold uppercase">
-                  Confirm Password
-                </Text>
+            {/* Password */}
+            <View style={{ marginBottom: 16 }}>
+              <Text style={{ color: colors.primaryText, fontSize: 12, fontWeight: '700', textTransform: 'uppercase', marginBottom: 6 }}>
+                Password
+              </Text>
+              <View 
+                style={{
+                  backgroundColor: colors.inputBg,
+                  borderColor: colors.inputBorder,
+                  borderWidth: 1,
+                  borderRadius: 12,
+                  paddingHorizontal: 16,
+                  flexDirection: 'row',
+                  alignItems: 'center'
+                }}
+              >
                 <TextInput
-                  style={{
-                    backgroundColor: themeStyles.inputBg,
-                    borderColor: themeStyles.inputBorder,
-                    color: themeStyles.primaryText,
-                    borderWidth: 1
-                  }}
-                  className="rounded-xl px-4 py-3.5 text-sm font-semibold"
-                  placeholder="Re-enter your password"
-                  placeholderTextColor={themeStyles.subText}
-                  value={confirmPassword}
-                  onChangeText={setConfirmPassword}
+                  style={{ color: colors.primaryText, flex: 1, paddingVertical: 14, fontSize: 15, fontWeight: '600' }}
+                  placeholder="Min. 6 characters"
+                  placeholderTextColor={colors.subText}
+                  value={password}
+                  onChangeText={setPassword}
                   secureTextEntry={!showPassword}
                 />
+                <TouchableOpacity onPress={() => setShowPassword(!showPassword)} style={{ padding: 4 }}>
+                  <Ionicons name={showPassword ? "eye-off-outline" : "eye-outline"} size={18} color={colors.subText} />
+                </TouchableOpacity>
               </View>
+            </View>
 
-              {/* Referral Code (Optional) */}
-              <View>
-                <Text style={{ color: themeStyles.primaryText }} className="text-xs mb-1.5 font-bold uppercase">
-                  Referral Code (Optional)
-                </Text>
-                <TextInput
-                  style={{
-                    backgroundColor: themeStyles.inputBg,
-                    borderColor: themeStyles.inputBorder,
-                    color: themeStyles.primaryText,
-                    borderWidth: 1
-                  }}
-                  className="rounded-xl px-4 py-3.5 text-sm font-semibold uppercase"
-                  placeholder="e.g. OGA-1234"
-                  placeholderTextColor={themeStyles.subText}
-                  value={referralCode}
-                  onChangeText={setReferralCode}
-                  autoCapitalize="characters"
-                />
+            {/* Confirm Password */}
+            <View style={{ marginBottom: 16 }}>
+              <Text style={{ color: colors.primaryText, fontSize: 12, fontWeight: '700', textTransform: 'uppercase', marginBottom: 6 }}>
+                Confirm Password
+              </Text>
+              <TextInput
+                style={{
+                  backgroundColor: colors.inputBg,
+                  borderColor: colors.inputBorder,
+                  color: colors.primaryText,
+                  borderWidth: 1,
+                  borderRadius: 12,
+                  paddingHorizontal: 16,
+                  paddingVertical: 14,
+                  fontSize: 15,
+                  fontWeight: '600'
+                }}
+                placeholder="Re-enter your password"
+                placeholderTextColor={colors.subText}
+                value={confirmPassword}
+                onChangeText={setConfirmPassword}
+                secureTextEntry={!showPassword}
+              />
+            </View>
+
+            {/* Referral Code (Optional) */}
+            <View style={{ marginBottom: 16 }}>
+              <Text style={{ color: colors.primaryText, fontSize: 12, fontWeight: '700', textTransform: 'uppercase', marginBottom: 6 }}>
+                Referral Code (Optional)
+              </Text>
+              <TextInput
+                style={{
+                  backgroundColor: colors.inputBg,
+                  borderColor: colors.inputBorder,
+                  color: colors.primaryText,
+                  borderWidth: 1,
+                  borderRadius: 12,
+                  paddingHorizontal: 16,
+                  paddingVertical: 14,
+                  fontSize: 15,
+                  fontWeight: '600'
+                }}
+                placeholder="e.g. OGA-1234"
+                placeholderTextColor={colors.subText}
+                value={referralCode}
+                onChangeText={setReferralCode}
+                autoCapitalize="characters"
+              />
+            </View>
+
+            {/* Terms Checkbox */}
+            <TouchableOpacity 
+              onPress={() => setAgreedToTerms(!agreedToTerms)}
+              style={{ flexDirection: 'row', alignItems: 'center', paddingTop: 6 }}
+              activeOpacity={0.8}
+            >
+              <View 
+                style={{
+                  backgroundColor: agreedToTerms ? colors.brandGreen : 'transparent',
+                  borderColor: agreedToTerms ? colors.brandGreen : colors.cardBorder,
+                  borderWidth: 1.5,
+                  width: 22,
+                  height: 22,
+                  borderRadius: 6,
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  marginRight: 10
+                }}
+              >
+                {agreedToTerms && <Ionicons name="checkmark" size={15} color="#090d16" />}
               </View>
+              <Text style={{ color: colors.subText, fontSize: 12, flex: 1, lineHeight: 18 }}>
+                I agree to the <Text style={{ color: colors.brandGreen, fontWeight: '700' }}>OgaDriver Partner Terms</Text> & Code of Conduct.
+              </Text>
+            </TouchableOpacity>
+          </View>
 
-              {/* Terms Checkbox */}
-              <TouchableOpacity 
-                onPress={() => setAgreedToTerms(!agreedToTerms)}
-                className="flex-row items-center pt-2"
-              >
-                <View 
-                  style={{
-                    backgroundColor: agreedToTerms ? themeStyles.brandGreen : 'transparent',
-                    borderColor: agreedToTerms ? themeStyles.brandGreen : themeStyles.cardBorder,
-                    borderWidth: 1
-                  }}
-                  className="w-5 h-5 rounded-md items-center justify-center mr-2.5"
-                >
-                  {agreedToTerms && <Ionicons name="checkmark" size={14} color="#090d16" />}
-                </View>
-                <Text style={{ color: themeStyles.subText }} className="text-xs flex-1">
-                  I agree to the <Text style={{ color: themeStyles.brandGreen }} className="font-bold">OgaDriver Partner Terms</Text> & Code of Conduct.
-                </Text>
-              </TouchableOpacity>
-            </View>
+          {/* Action Buttons */}
+          <TouchableOpacity
+            style={{
+              backgroundColor: colors.brandGreen,
+              paddingVertical: 16,
+              borderRadius: 16,
+              alignItems: 'center',
+              justifyContent: 'center',
+              shadowColor: colors.brandGreen,
+              shadowOffset: { width: 0, height: 4 },
+              shadowOpacity: 0.3,
+              shadowRadius: 6,
+              elevation: 4,
+              opacity: loading ? 0.7 : 1
+            }}
+            onPress={handleRegister}
+            disabled={loading}
+            activeOpacity={0.8}
+          >
+            {loading ? (
+              <ActivityIndicator color="#090d16" />
+            ) : (
+              <Text style={{ color: '#090d16', fontWeight: '900', fontSize: 15, textTransform: 'uppercase', letterSpacing: 1 }}>
+                Continue to Vehicle & Profile Setup →
+              </Text>
+            )}
+          </TouchableOpacity>
 
-            {/* Action Buttons */}
-            <View className="items-center w-full">
-              <TouchableOpacity
-                style={{ backgroundColor: themeStyles.brandGreen }}
-                className={`py-4 rounded-2xl items-center justify-center w-full shadow-lg ${loading ? 'opacity-70' : ''}`}
-                onPress={handleRegister}
-                disabled={loading}
-                activeOpacity={0.8}
-              >
-                {loading ? (
-                  <ActivityIndicator color="#090d16" />
-                ) : (
-                  <Text className="text-slate-950 font-black text-sm uppercase tracking-wider">
-                    Continue to Vehicle & Profile Setup →
-                  </Text>
-                )}
-              </TouchableOpacity>
-            </View>
-
-            {/* Already have an account */}
-            <View className="flex-row justify-center mt-6">
-              <Text style={{ color: themeStyles.subText }} className="text-sm">Already a verified driver? </Text>
-              <TouchableOpacity onPress={() => navigation.navigate('Login')}>
-                <Text style={{ color: themeStyles.brandGreen }} className="font-black text-sm underline">
-                  Sign in
-                </Text>
-              </TouchableOpacity>
-            </View>
-
+          {/* Already have an account */}
+          <View style={{ flexDirection: 'row', justifyContent: 'center', marginTop: 24 }}>
+            <Text style={{ color: colors.subText, fontSize: 14 }}>Already a verified driver? </Text>
+            <TouchableOpacity onPress={() => navigation.navigate('Login')}>
+              <Text style={{ color: colors.brandGreen, fontWeight: '800', fontSize: 14, textDecorationLine: 'underline' }}>
+                Sign in
+              </Text>
+            </TouchableOpacity>
           </View>
         </ScrollView>
       </KeyboardAvoidingView>

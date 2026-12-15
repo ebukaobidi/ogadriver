@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Models\Payment;
 use App\Models\Subscription;
 use App\Models\SubscriptionPlan;
+use App\Models\Transaction;
 use App\Models\User;
 use App\Models\Wallet;
 use Carbon\Carbon;
@@ -13,6 +14,7 @@ use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
 use RuntimeException;
 use App\Services\OPayService;
+use App\Support\Money;
 
 class PaymentService
 {
@@ -43,12 +45,28 @@ class PaymentService
     {
         $period = strtolower((string) $plan->period);
 
-        if ($period === 'yearly') {
+        if ($period === 'yearly' || str_contains($period, '365')) {
             return 365;
         }
 
-        if (str_contains($period, '15 day')) {
+        if (str_contains($period, '90 day') || str_contains($period, 'quarterly') || str_contains($period, '90')) {
+            return 90;
+        }
+
+        if (str_contains($period, '30 day') || $period === 'monthly' || str_contains($period, '30')) {
+            return 30;
+        }
+
+        if (str_contains($period, '15 day') || str_contains($period, '15')) {
             return 15;
+        }
+
+        if (str_contains($period, '7 day') || str_contains($period, 'weekly') || str_contains($period, '7')) {
+            return 7;
+        }
+
+        if (str_contains($period, '1 day') || str_contains($period, 'daily') || str_contains($period, 'shift') || str_contains($period, '1')) {
+            return 1;
         }
 
         if ($period === 'contract') {
@@ -171,7 +189,7 @@ class PaymentService
 
         $data = $response->json('data');
         $status = $data['status'] ?? 'failed';
-        $paidAmount = isset($data['amount']) ? ((float) $data['amount']) / 100 : 0;
+        $paidAmountKobo = isset($data['amount']) ? (int) $data['amount'] : null;
 
         if ($status !== 'success') {
             $payment->update([
@@ -182,7 +200,8 @@ class PaymentService
             throw new RuntimeException('Payment was not successful.');
         }
 
-        if (abs($paidAmount - (float) $payment->amount) > 0.01) {
+        $expectedAmountKobo = Money::toKobo($payment->amount);
+        if ($paidAmountKobo !== $expectedAmountKobo) {
             $payment->update(['status' => 'failed']);
             throw new RuntimeException('Paid amount does not match expected amount.');
         }
@@ -219,15 +238,68 @@ class PaymentService
 
     public function creditWallet(User $user, Payment $payment): void
     {
-        $wallet = $this->ensureWallet($user);
+        DB::transaction(function () use ($user, $payment) {
+            $paymentRef = Payment::where('id', $payment->id)->lockForUpdate()->first();
+            if (!$paymentRef || $paymentRef->status !== 'success') {
+                throw new RuntimeException('Payment settlement is not confirmed.');
+            }
+            if (strtoupper($paymentRef->currency) !== 'NGN') {
+                throw new RuntimeException('Unsupported wallet funding currency.');
+            }
 
-        $wallet->credit(
-            amount: (float) $payment->amount,
-            type: 'credit',
-            category: 'deposit',
-            description: 'Wallet top-up via ' . ucfirst($payment->provider),
-            reference: $payment->reference
-        );
+            $wallet = Wallet::where('user_id', $user->id)->lockForUpdate()->first();
+            if (!$wallet) {
+                $wallet = Wallet::create([
+                    'user_id' => $user->id,
+                    'balance' => '0.00',
+                    'available_balance' => '0.00',
+                    'currency' => 'NGN',
+                    'status' => 'active',
+                ]);
+                $wallet = Wallet::where('id', $wallet->id)->lockForUpdate()->first();
+            }
+            if ($wallet->is_frozen || $wallet->currency !== 'NGN'
+                || ($wallet->status !== null && $wallet->status !== 'active')) {
+                throw new RuntimeException('Wallet is not eligible to receive funding.');
+            }
+
+            $existing = Transaction::where('wallet_id', $wallet->id)
+                ->where('reference', $paymentRef->reference)
+                ->where('category', 'deposit')
+                ->exists();
+            if ($existing) {
+                return;
+            }
+
+            $amountKobo = Money::toKobo($paymentRef->amount);
+            if ($amountKobo <= 0) {
+                throw new RuntimeException('Invalid settled wallet funding amount.');
+            }
+
+            $totalKobo = Money::toKobo($wallet->balance);
+            $availKobo = Money::toKobo($wallet->available_balance);
+            $wallet->forceFill([
+                'balance' => Money::koboToDecimalString($totalKobo + $amountKobo),
+                'available_balance' => Money::koboToDecimalString($availKobo + $amountKobo),
+            ])->save();
+
+            Transaction::create([
+                'wallet_id' => $wallet->id,
+                'amount' => Money::koboToDecimalString($amountKobo),
+                'balance_before' => Money::koboToDecimalString($availKobo),
+                'balance_after' => Money::koboToDecimalString($availKobo + $amountKobo),
+                'type' => 'credit',
+                'category' => 'deposit',
+                'status' => 'completed',
+                'description' => 'Wallet top-up via ' . ucfirst($paymentRef->provider),
+                'reference' => $paymentRef->reference,
+                'metadata' => [
+                    'provider' => $paymentRef->provider,
+                    'provider_reference' => $paymentRef->provider_reference,
+                    'purpose' => $paymentRef->purpose,
+                ],
+            ]);
+        });
     }
 
     public function activateSubscriptionFromPayment(User $user, Payment $payment): Subscription

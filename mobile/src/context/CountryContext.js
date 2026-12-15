@@ -42,7 +42,7 @@ export const SUPPORTED_COUNTRIES = [
     currency: 'GHS',
     symbol: 'GH₵',
     marketTitle: 'Ghana Operations',
-    proverb: 'Akwaaba! Safe travels with verified chauffeurs',
+    proverb: 'Akwaaba! Safe travels with verified drivers',
   },
   {
     id: 'kenya',
@@ -64,7 +64,7 @@ export const SUPPORTED_COUNTRIES = [
     currency: 'ZAR',
     symbol: 'R',
     marketTitle: 'South Africa Operations',
-    proverb: 'Sawubona! Premium chauffeured mobility',
+    proverb: 'Sawubona! Premium driver mobility',
   },
   {
     id: 'united_kingdom',
@@ -75,7 +75,7 @@ export const SUPPORTED_COUNTRIES = [
     currency: 'GBP',
     symbol: '£',
     marketTitle: 'UK Operations',
-    proverb: 'London & UK Executive Chauffeur Services',
+    proverb: 'London & UK Executive Driver Services',
   },
   {
     id: 'united_states',
@@ -86,7 +86,7 @@ export const SUPPORTED_COUNTRIES = [
     currency: 'USD',
     symbol: '$',
     marketTitle: 'US Operations',
-    proverb: 'Premium interstate executive chauffeur',
+    proverb: 'Premium interstate executive driver',
   },
 ];
 

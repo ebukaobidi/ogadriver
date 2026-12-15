@@ -53,6 +53,9 @@ class AdminSettingsController extends Controller
                 'whatsappMessage' => $data['whatsappMessage'] ?? $defaults['whatsappMessage'],
                 'siteName' => $data['siteName'] ?? $defaults['siteName'],
                 'primaryFont' => $data['primaryFont'] ?? 'Inter',
+                'app_version' => $data['app_version'] ?? '1.0.1',
+                'app_force_update' => filter_var($data['app_force_update'] ?? false, FILTER_VALIDATE_BOOLEAN),
+                'app_release_notes' => $data['app_release_notes'] ?? 'New Trip & Chauffeur Preferences, live Google Maps navigation, Oga Radio walkie-talkie updates, and smoother booking performance.',
             ]
         ]);
     }

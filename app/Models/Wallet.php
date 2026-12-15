@@ -19,6 +19,9 @@ class Wallet extends Model
         'is_frozen',
         'frozen_at',
         'freeze_reason',
+        'status',
+        'reserved_balance',
+        'restricted_balance',
     ];
 
     protected function casts(): array
@@ -27,6 +30,10 @@ class Wallet extends Model
             'balance' => 'decimal:2',
             'available_balance' => 'decimal:2',
             'frozen_at' => 'datetime',
+            'balance' => 'decimal:2',
+            'available_balance' => 'decimal:2',
+            'reserved_balance' => 'decimal:2',
+            'restricted_balance' => 'decimal:2',
         ];
     }
 

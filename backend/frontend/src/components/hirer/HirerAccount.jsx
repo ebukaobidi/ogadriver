@@ -448,9 +448,9 @@ export default function HirerAccount() {
         
         {[
           { key: 'ac_preference', label: 'Air Conditioning Preferred', desc: 'Driver keeps AC turned on during trips' },
-          { key: 'quiet_ride', label: 'Quiet Ride (No chatting)', desc: 'Chauffeur maintains silent executive cabin' },
+          { key: 'quiet_ride', label: 'Quiet Ride (No chatting)', desc: 'Driver maintains silent executive cabin' },
           { key: 'allow_pets', label: 'Pet Friendly', desc: 'Permits small pets in vehicle' },
-          { key: 'female_driver_only', label: 'Female Driver Only', desc: 'Prioritize verified female chauffeurs' },
+          { key: 'female_driver_only', label: 'Female Driver Only', desc: 'Prioritize verified female drivers' },
             { key: 'corporate_account', label: 'Corporate / Business Account', desc: 'Bill rides directly to your registered company' }
         ].map(pref => (
           <div key={pref.key} className="flex items-center justify-between bg-[#0f172a] p-3 rounded-2xl border border-slate-800">

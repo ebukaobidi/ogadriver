@@ -153,7 +153,7 @@ export default function VehicleInspectionScreen({ route, navigation }) {
           className="rounded-3xl p-5 mb-5 shadow-lg"
         >
           <View className="flex-row justify-between items-center mb-1">
-            <Text style={{ color: themeStyles.subText }} className="text-xs font-bold uppercase tracking-wider">
+            <Text style={{ color: themeStyles.subText , letterSpacing: 0.6 }} className="text-xs font-bold uppercase">
               Vehicle Tier & Earning Rates
             </Text>
             <TouchableOpacity 
@@ -267,7 +267,7 @@ export default function VehicleInspectionScreen({ route, navigation }) {
           }} 
           className="rounded-3xl p-5 mb-5 shadow-lg"
         >
-          <Text style={{ color: themeStyles.subText }} className="text-xs font-bold uppercase tracking-wider mb-3">
+          <Text style={{ color: themeStyles.subText , letterSpacing: 0.6 }} className="text-xs font-bold uppercase mb-3">
             Vehicle Information
           </Text>
           
@@ -315,7 +315,7 @@ export default function VehicleInspectionScreen({ route, navigation }) {
           }} 
           className="rounded-3xl p-5 mb-5 shadow-lg"
         >
-          <Text style={{ color: themeStyles.subText }} className="text-xs font-bold uppercase tracking-wider mb-2">
+          <Text style={{ color: themeStyles.subText , letterSpacing: 0.6 }} className="text-xs font-bold uppercase mb-2">
             Inspection Checklist
           </Text>
           <Text style={{ color: themeStyles.subText }} className="text-xs mb-4">
@@ -393,7 +393,7 @@ export default function VehicleInspectionScreen({ route, navigation }) {
           {loading ? (
             <ActivityIndicator color="#090d16" />
           ) : (
-            <Text className="text-slate-950 font-black uppercase tracking-wider text-sm">
+            <Text style={{ letterSpacing: 0.7 }} className="text-slate-950 font-black uppercase text-sm">
               Save Vehicle Details
             </Text>
           )}

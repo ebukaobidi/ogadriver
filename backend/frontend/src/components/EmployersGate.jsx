@@ -19,21 +19,22 @@ const EmployersGate = ({ content }) => {
                 
                 <div className="text-center max-w-3xl mx-auto space-y-4 mb-16">
                     <span className="text-xs font-mono text-brandMint uppercase tracking-widest border border-brandMint/30 rounded-full px-4 py-1 bg-brandMint/5">
-                        SELECT YOUR TRANSIT GATEWAY
+                        CHOOSE YOUR APP
                     </span>
                     <h2 className="text-3xl sm:text-4xl font-extrabold tracking-tight text-white uppercase">
-                        Connect with the <span className="text-brandMint">Sovereign Grid</span>
+                        Connect with the <span className="text-brandMint">OgaDriver Network</span>
                     </h2>
                     <p className="text-sm text-slate-300 max-w-xl mx-auto">
-                        Whether you are an elite pilot looking for validated placements, or an enterprise fleet manager scaling up logistics operations.
+                        Whether you are a verified driver looking for jobs and ride trips, or a car owner / company looking to book a ride or hire a personal driver.
                     </p>
                 </div>
 
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-8 items-stretch max-w-5xl mx-auto">
                     
                     {/* Left Card: Drivers */}
-                    <div 
-                        onClick={() => navigate('/register')}
+                    <a 
+                        href="/download/partner"
+                        download="OgaDriver-Partner.apk"
                         className="cursor-pointer relative group rounded-3xl overflow-hidden min-h-[460px] flex flex-col justify-between p-10 border border-slate-800 shadow-xl transition-all duration-500 hover:border-brandMint/50 hover:shadow-mintGlow/10 transform hover:-translate-y-1"
                     >
                         <div className="absolute inset-0 bg-cover bg-center" style={{ backgroundImage: "url('/images/gate/job_seeker_driver.png')" }}></div>
@@ -50,15 +51,16 @@ const EmployersGate = ({ content }) => {
                         </div>
 
                         <div className="relative z-10 text-center">
-                            <button className="inline-flex items-center gap-2 text-white font-bold text-sm bg-corporateBlue/80 hover:bg-brandMint hover:text-corporateNavy border border-slate-700 hover:border-brandMint rounded-full px-6 py-3 transition-all duration-300">
-                                <span>Explore Placements</span>
-                            </button>
+                            <span className="inline-flex items-center gap-2 text-white font-bold text-sm bg-corporateBlue/80 hover:bg-brandMint hover:text-corporateNavy border border-slate-700 hover:border-brandMint rounded-full px-6 py-3 transition-all duration-300">
+                                <span>Download OgaDriver Partner App</span>
+                            </span>
                         </div>
-                    </div>
+                    </a>
 
                     {/* Right Card: Clients */}
-                    <div 
-                        onClick={() => navigate('/register')}
+                    <a 
+                        href="/download/hirer"
+                        download="OgaDriver-RideHire.apk"
                         className="cursor-pointer relative group rounded-3xl overflow-hidden min-h-[460px] flex flex-col justify-between p-10 border border-brandMint/20 shadow-xl transition-all duration-500 hover:border-brandMint/80 hover:shadow-mintGlow/25 transform hover:-translate-y-1"
                     >
                         <div className="absolute inset-0 bg-cover bg-center" style={{ backgroundImage: "url('/images/gate/client_looking_driver.png')" }}></div>
@@ -76,11 +78,11 @@ const EmployersGate = ({ content }) => {
                         </div>
 
                         <div className="relative z-10 text-center">
-                            <button className="inline-flex items-center gap-2 text-white font-bold text-sm bg-corporateNavy hover:bg-slate-900 rounded-full px-6 py-3 transition-all duration-300 shadow-md">
-                                <span>Acquire Fleet Access</span>
-                            </button>
+                            <span className="inline-flex items-center gap-2 text-white font-bold text-sm bg-corporateNavy hover:bg-slate-900 rounded-full px-6 py-3 transition-all duration-300 shadow-md">
+                                <span>Download Ride / Hire App</span>
+                            </span>
                         </div>
-                    </div>
+                    </a>
                 </div>
 
                 {/* Calculator Drawer */}
@@ -125,9 +127,9 @@ const EmployersGate = ({ content }) => {
                                             <div className="text-[10px] font-mono text-slate-500 uppercase">Estimated Access Fee</div>
                                             <div className="text-3xl font-black text-white font-mono">{formattedCost}</div>
                                         </div>
-                                        <button onClick={() => navigate('/register')} className="bg-brandMint hover:bg-emerald-400 text-corporateNavy px-6 py-3.5 rounded-lg text-sm font-black transition-all shadow-lg active:scale-95">
-                                            Secure Recruiter Access
-                                        </button>
+                                        <a href="/download/hirer" download="OgaDriver-RideHire.apk" className="bg-brandMint hover:bg-emerald-400 text-corporateNavy px-6 py-3.5 rounded-lg text-sm font-black transition-all shadow-lg active:scale-95">
+                                            Download Hire & Ride App
+                                        </a>
                                     </div>
                                 </div>
 

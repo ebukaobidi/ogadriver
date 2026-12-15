@@ -38,7 +38,7 @@ export default function VipFleetRegister() {
         if (res.data?.user) {
           localStorage.setItem('user', JSON.stringify(res.data.user));
         }
-        setSuccessMsg('VIP Fleet Operative account registered successfully! Redirecting...');
+        setSuccessMsg('VIP Driver Partner account registered successfully! Redirecting...');
         setTimeout(() => {
           window.location.href = '/driver';
         }, 1500);

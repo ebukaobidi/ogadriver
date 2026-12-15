@@ -210,7 +210,7 @@ export default function KycVerificationScreen({ navigation }) {
         className="flex-row items-center justify-between px-4 py-3 border-b"
       >
         <View className="flex-1">
-          <Text style={{ color: isDark ? '#ffffff' : '#0f172a' }} className="font-normal text-base tracking-tight">
+          <Text style={{ color: isDark ? '#ffffff' : '#0f172a' , letterSpacing: -0.4 }} className="font-normal text-base">
             KYC & Identity Verification
           </Text>
         </View>
@@ -455,7 +455,7 @@ export default function KycVerificationScreen({ navigation }) {
                   <Ionicons name="shield" size={16} color="#ef4444" />
                 </View>
                 <View className="flex-1">
-                  <Text className="text-red-500 font-semibold text-xs uppercase tracking-wide">
+                  <Text style={{ letterSpacing: 0.3 }} className="text-red-500 font-semibold text-xs uppercase">
                     Emergency Next of Kin
                   </Text>
                   <Text style={{ color: isDark ? '#94a3b8' : '#64748b' }} className="text-[11px]" numberOfLines={1}>

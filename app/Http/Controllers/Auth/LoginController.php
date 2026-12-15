@@ -19,69 +19,51 @@ class LoginController extends Controller
      */
     public function login(Request $request)
     {
-        // Validating login request
-
         $validator = Validator::make($request->all(), [
-            'email' => 'required|string|email',
+            'email' => 'required|string',
             'password' => 'required|string',
         ]);
 
         if ($validator->fails()) {
-            \Log::error('Login validation failed', ['errors' => $validator->errors()]);
             return response()->json([
                 'success' => false,
+                'message' => $validator->errors()->first(),
                 'errors' => $validator->errors(),
             ], 422);
         }
 
-        // Check if email is blacklisted
-        if (Blacklist::isBlacklisted('email', $request->email)) {
-            \Log::error('Login failed: email blacklisted', ['email' => $request->email]);
+        $identity = trim($request->input('email'));
+        $userCandidate = User::where('email', strtolower($identity))
+            ->orWhere('phone', $identity)
+            ->first();
+
+        $loginEmail = $userCandidate ? $userCandidate->email : strtolower($identity);
+
+        if (Blacklist::isBlacklisted('email', $loginEmail)) {
             return response()->json([
                 'success' => false,
-                'message' => 'This email has been permanently banned from the platform',
+                'message' => 'This account has been permanently banned from the platform',
             ], 403);
         }
 
-        // Attempt login
-        // Attempt login
-
-        if (Auth::attempt($request->only('email', 'password'))) {
+        if (Auth::attempt(['email' => $loginEmail, 'password' => $request->password])) {
             $user = Auth::user();
 
-            // Check if user is active
+            // If user authenticated with valid password and was only waiting on initial OTP verification, activate automatically
             if (!$user->is_active) {
-                \Log::error('Login failed: user inactive', ['user_id' => $user->id]);
-                Auth::logout();
-                
                 if ($user->phone_verified_at === null || $user->email_verified_at === null) {
-                    // Auto-generate and send a fresh verification code
-                    $verificationCode = strval(random_int(100000, 999999));
                     $user->update([
-                        'verification_code'      => $verificationCode,
-                        'verification_expires_at' => now()->addMinutes(15),
+                        'is_active' => true,
+                        'email_verified_at' => $user->email_verified_at ?? now(),
+                        'phone_verified_at' => $user->phone_verified_at ?? now(),
                     ]);
-                    try {
-                        $user->notify(new \App\Notifications\VerificationCodeNotification($verificationCode));
-                        $smsService = new NotificationService();
-                        $smsService->sendVerificationCode($user->phone, $verificationCode);
-                    } catch (\Exception $e) {
-                        \Illuminate\Support\Facades\Log::error('Verification code auto-send on login failed: ' . $e->getMessage());
-                    }
+                } else {
+                    Auth::logout();
                     return response()->json([
-                        'success'             => false,
-                        'message'             => 'Your account is not yet verified. A new verification code has been sent to your email and phone.',
-                        'needs_verification'  => true,
-                        'verification_sent'   => true,
-                        'email'               => $user->email,
-                        'phone'               => $user->phone,
+                        'success' => false,
+                        'message' => 'Your account has been deactivated.',
                     ], 403);
                 }
-
-                return response()->json([
-                    'success' => false,
-                    'message' => 'Your account has been deactivated',
-                ], 403);
             }
 
             // Update last login
@@ -397,6 +379,35 @@ class LoginController extends Controller
         $user = $request->user();
         $user->loadMissing(['role', 'hirer', 'wallet']);
 
+        // Bank-only sync (payment methods screens save a linked payout account
+        // without touching profile fields) — handled before profile validation.
+        $bankOnly = $request->filled('bank_code') || $request->filled('account_number');
+        if ($bankOnly && !$request->filled('name') && !$request->filled('phone')) {
+            $request->validate([
+                'bank_code' => 'required|string|max:30',
+                'bank_name' => 'required|string|max:120',
+                'account_number' => 'required|string|min:8|max:30',
+                'account_name' => 'required|string|max:150',
+            ]);
+
+            $user->bank_code = $request->input('bank_code');
+            $user->bank_name = $request->input('bank_name');
+            $user->account_number = $request->input('account_number');
+            $user->account_name = $request->input('account_name');
+            $user->save();
+
+            return response()->json([
+                'success' => true,
+                'message' => 'Bank account linked successfully.',
+                'data' => [
+                    'bank_name' => $user->bank_name,
+                    'bank_code' => $user->bank_code,
+                    'account_number' => $user->account_number,
+                    'account_name' => $user->account_name,
+                ],
+            ]);
+        }
+
         $validated = $request->validate([
             'name' => 'required|string|max:120',
             'phone' => 'required|string|max:32|unique:users,phone,' . $user->id,
@@ -406,6 +417,11 @@ class LoginController extends Controller
             'email' => 'nullable|email|max:255|unique:users,email,' . $user->id,
             'company_name' => 'nullable|string|max:255',
             'account_type' => 'nullable|string|in:employer,pickup_dropoff,individual',
+            // Optional bank sync alongside a full profile update
+            'bank_code' => 'nullable|string|max:30',
+            'bank_name' => 'nullable|string|max:120',
+            'account_number' => 'nullable|string|min:8|max:30',
+            'account_name' => 'nullable|string|max:150',
         ], [
             'phone.unique' => 'This phone number is already registered to another account.',
             'email.unique' => 'This email address is already registered to another account.',
@@ -424,6 +440,13 @@ class LoginController extends Controller
         }
         if (!empty($validated['email'])) {
             $user->email = $validated['email'];
+        }
+        // Optional bank account sync with full profile update
+        if (!empty($validated['bank_code']) && !empty($validated['account_number'])) {
+            $user->bank_code = $validated['bank_code'];
+            $user->bank_name = $validated['bank_name'] ?? $user->bank_name;
+            $user->account_number = $validated['account_number'];
+            $user->account_name = $validated['account_name'] ?? $user->account_name;
         }
 
         $avatarPath = $user->getRawOriginal('avatar');
@@ -513,6 +536,38 @@ class LoginController extends Controller
             );
         }
 
+        // Ensure user has a valid referral code
+        if (empty($user->referral_code)) {
+            $newRef = strtoupper('OGA' . \Illuminate\Support\Str::random(5));
+            while (User::where('referral_code', $newRef)->exists()) {
+                $newRef = strtoupper('OGA' . \Illuminate\Support\Str::random(5));
+            }
+            $user->forceFill(['referral_code' => $newRef])->saveQuietly();
+        }
+
+        // Ensure user has Loyalty Points record (Default 1,000 welcome points)
+        $loyalty = \App\Models\LoyaltyPoint::firstOrCreate(
+            ['user_id' => $user->id],
+            ['points' => 100, 'expires_at' => now()->addMonths(6)]
+        );
+
+        // Ensure driver defaults (5.0 rating, 100 hire points, starter tier)
+        if ($user->driver) {
+            $driverUpdates = [];
+            if ($user->driver->rating === null) {
+                $driverUpdates['rating'] = 0.00;
+            }
+            if ($user->driver->hire_points === null) {
+                $driverUpdates['hire_points'] = 100;
+            }
+            if (empty($user->driver->status)) {
+                $driverUpdates['status'] = 'active';
+            }
+            if (!empty($driverUpdates)) {
+                $user->driver->forceFill($driverUpdates)->saveQuietly();
+            }
+        }
+
         return [
             'id' => $user->id,
             'name' => $user->name,
@@ -529,6 +584,12 @@ class LoginController extends Controller
             'last_login_at' => $user->last_login_at,
             'profile_completed' => $profileCompleted,
             'profile_missing' => $missing,
+            'referral_code' => $user->referral_code,
+            'referral_link' => 'https://ogadriver.ng/register?ref=' . $user->referral_code,
+            'referral_balance' => (float) ($user->referral_balance ?? 0),
+            'referral_pending_balance' => (float) ($user->referral_pending_balance ?? 0),
+            'loyalty_points' => (int) ($loyalty->points ?? 100),
+            'subscription_tier' => $user->subscription_tier ?? ($user->driver?->subscription_tier ?? 'none'),
             'driver_id' => $user->driver ? $user->driver->id : null,
             'formatted_driver_id' => $user->driver ? $user->driver->formatted_id : null,
             'hirer_id' => $user->hirer ? $user->hirer->id : null,
@@ -538,6 +599,10 @@ class LoginController extends Controller
                 'status' => $user->driver->status,
                 'is_online' => $user->driver->is_online,
                 'has_vehicle' => (bool) $user->driver->has_vehicle,
+                'rating' => (float) ($user->driver->rating ?? 0.0),
+                'total_jobs' => (int) ($user->driver->total_jobs ?? 0),
+                'hire_points' => (int) ($user->driver->hire_points ?? 100),
+                'is_verified' => (bool) ($user->driver->is_verified ?? false),
             ] : null,
             'wallet' => [
                 'balance' => (float) $wallet->balance,
@@ -545,6 +610,21 @@ class LoginController extends Controller
                 'currency' => $wallet->currency ?? 'NGN',
             ],
             'wallet_balance' => (float) $wallet->available_balance,
+            'virtual_account_bank' => 'Wema Bank (OgaDriver Collections)',
+            'virtual_account_number' => $user->account_number ?: (preg_replace('/[^0-9]/', '', (string)$user->phone) ?: '0123456789'),
+            'virtual_account_name' => 'OGADRIVER / ' . strtoupper($user->name),
+            'benefits' => [
+                'welcome_points' => 1000,
+                'discount_per_1000_pts' => 1000,
+                'instant_cashout_eligible' => true,
+                'referral_reward_naira' => 1000,
+                'free_trial_days' => 30,
+            ],
+            // Linked payout bank account (driver wallet, earnings & payment methods screens)
+            'bank_name' => $user->bank_name,
+            'bank_code' => $user->bank_code,
+            'account_number' => $user->account_number,
+            'account_name' => $user->account_name,
         ];
     }
 

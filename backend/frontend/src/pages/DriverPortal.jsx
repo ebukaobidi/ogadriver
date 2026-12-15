@@ -850,7 +850,7 @@ function DriverPortal() {
       <div className="min-h-screen bg-[#0f172a] flex flex-col items-center justify-center p-6 text-center">
         <div className="w-12 h-12 border-4 border-[#1cd188] border-t-transparent rounded-full animate-spin mb-4" />
         <p className="text-white font-bold text-sm tracking-wide">{loadingMessage}</p>
-        <p className="text-slate-500 text-xs mt-1">OgaDriver Operative Network</p>
+        <p className="text-slate-500 text-xs mt-1">OgaDriver Partner Network</p>
       </div>
     );
   }

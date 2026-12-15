@@ -22,6 +22,9 @@ class DriverPayout extends Model
         'gateway',
         'failure_reason',
         'metadata',
+        'provider_reference',
+        'submitted_at',
+        'settled_at',
     ];
 
     protected function casts(): array
@@ -29,6 +32,8 @@ class DriverPayout extends Model
         return [
             'amount' => 'decimal:2',
             'metadata' => 'array',
+            'submitted_at' => 'datetime',
+            'settled_at' => 'datetime',
         ];
     }
 

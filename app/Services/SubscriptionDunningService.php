@@ -190,12 +190,14 @@ class SubscriptionDunningService
         $user = User::find($userId);
         if (!$user) return;
 
-        // Deactivate driver if applicable
+        // Take driver offline only if not currently on an active trip; never revoke verified identity
         $driver = Driver::where('user_id', $userId)->first();
         if ($driver) {
-            $driver->is_online = false;
-            $driver->is_verified = false; // Remove verification status
-            $driver->save();
+            $hasActiveTrip = app(DriverEligibilityService::class)->hasActiveAssignment($driver->id);
+            if (!$hasActiveTrip) {
+                $driver->is_online = false;
+                $driver->save();
+            }
         }
 
         // Deactivate hirer if applicable

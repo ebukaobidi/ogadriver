@@ -13,12 +13,10 @@ const Storage = {
   },
 };
 
-const DEFAULT_POINTS = 1250; // ₦1,250 in ride credit value
-
 export const loyaltyService = {
   async getConfig() {
     try {
-      const res = await api.get('/v1/app-config').catch(() => null);
+      const res = await api.get('/app-config').catch(() => null);
       if (res?.data?.success && res.data.data) {
         return res.data.data;
       }
@@ -32,8 +30,8 @@ export const loyaltyService = {
       min_points_to_redeem: 500,
       max_daily_points_redeem: 5000,
       points_to_naira_ratio: 1.0,
-      concierge_hotline: '+234 800 642 3748',
-      emergency_sos_hotline: '112 / +234 800 767 9111',
+      concierge_hotline: '+234 805 404 4980',
+      emergency_sos_hotline: '112 / +234 805 404 4980',
       gift_funds_enabled: true,
       max_gift_transfer_daily: 50000,
     };
@@ -46,60 +44,44 @@ export const loyaltyService = {
         await Storage.setItemAsync('client_loyalty_points', res.data.data.points.toString());
         return res.data.data.points;
       }
+      if (typeof res?.data?.points === 'number') {
+        await Storage.setItemAsync('client_loyalty_points', res.data.points.toString());
+        return res.data.points;
+      }
     } catch (e) {}
 
     const local = await Storage.getItemAsync('client_loyalty_points');
     if (local !== null) {
-      return parseInt(local, 10) || 0;
+      return parseInt(local, 10) || 1000;
     }
 
-    // Initialize with starter credit for paying clients
-    await Storage.setItemAsync('client_loyalty_points', DEFAULT_POINTS.toString());
-    return DEFAULT_POINTS;
+    return 1000;
   },
 
   async getHistory() {
     try {
       const res = await api.get('/loyalty').catch(() => null);
-      if (res?.data?.success && res.data.data?.history) {
+      if (res?.data?.success && Array.isArray(res.data.data?.history)) {
         return res.data.data.history;
+      }
+      if (Array.isArray(res?.data?.history)) {
+        return res.data.history;
       }
     } catch (e) {}
 
-    const localHist = await Storage.getItemAsync('client_loyalty_history');
-    if (localHist) {
-      return JSON.parse(localHist);
-    }
-
-    const defaultHistory = [
-      { id: '1', description: 'Welcome Bonus for Verified Client', points: 500, type: 'earned', created_at: new Date(Date.now() - 86400000 * 3).toISOString() },
-      { id: '2', description: 'Completed Airport Chauffeur Trip', points: 450, type: 'earned', created_at: new Date(Date.now() - 86400000 * 2).toISOString() },
-      { id: '3', description: '5-Star Driver Review Bonus', points: 300, type: 'earned', created_at: new Date(Date.now() - 86400000).toISOString() },
-    ];
-    await Storage.setItemAsync('client_loyalty_history', JSON.stringify(defaultHistory));
-    return defaultHistory;
+    return [];
   },
 
   async earnPoints(pointsToEarn, description = 'Completed Trip Reward') {
-    const current = await this.getPoints();
-    const newTotal = current + pointsToEarn;
-    await Storage.setItemAsync('client_loyalty_points', newTotal.toString());
-
-    const history = await this.getHistory();
-    const newEntry = {
-      id: Date.now().toString(),
-      description,
-      points: pointsToEarn,
-      type: 'earned',
-      created_at: new Date().toISOString(),
-    };
-    await Storage.setItemAsync('client_loyalty_history', JSON.stringify([newEntry, ...history]));
-
     try {
-      await api.post('/loyalty/earn', { points: pointsToEarn, description }).catch(() => {});
+      const res = await api.post('/loyalty/earn', { points: pointsToEarn, description }).catch(() => null);
+      if (res?.data?.points !== undefined) {
+        await Storage.setItemAsync('client_loyalty_points', String(res.data.points));
+        return res.data.points;
+      }
     } catch (e) {}
-
-    return newTotal;
+    const current = await this.getPoints();
+    return current;
   },
 
   async redeemPoints(pointsToRedeem, description = 'Ride Fare Discount') {
@@ -107,23 +89,9 @@ export const loyaltyService = {
     if (current < pointsToRedeem) {
       throw new Error('Insufficient points balance.');
     }
-    const newTotal = current - pointsToRedeem;
-    await Storage.setItemAsync('client_loyalty_points', newTotal.toString());
-
-    const history = await this.getHistory();
-    const newEntry = {
-      id: Date.now().toString(),
-      description,
-      points: pointsToRedeem,
-      type: 'redeemed',
-      created_at: new Date().toISOString(),
-    };
-    await Storage.setItemAsync('client_loyalty_history', JSON.stringify([newEntry, ...history]));
-
-    try {
-      await api.post('/loyalty/redeem', { points: pointsToRedeem, description }).catch(() => {});
-    } catch (e) {}
-
+    const res = await api.post('/loyalty/redeem', { points: pointsToRedeem, description });
+    const newTotal = res?.data?.data?.points ?? res?.data?.points ?? Math.max(0, current - pointsToRedeem);
+    await Storage.setItemAsync('client_loyalty_points', String(newTotal));
     return newTotal;
   },
 };

@@ -13,7 +13,82 @@ use RuntimeException;
 
 class WalletController extends Controller
 {
-    public function __construct(protected PaymentService $paymentService) {}
+    public function __construct(protected PaymentService $paymentService, protected \App\Services\PaystackTransferService $paystackService) {}
+
+    /**
+     * Ensure virtual account columns exist on users table.
+     */
+    protected function ensureVirtualAccountColumns(): void
+    {
+        try {
+            if (!\Illuminate\Support\Facades\Schema::hasColumn('users', 'virtual_account_number')) {
+                \Illuminate\Support\Facades\Schema::table('users', function ($table) {
+                    $table->string('virtual_account_number', 30)->nullable();
+                    $table->string('virtual_account_bank', 120)->nullable();
+                    $table->string('virtual_account_name', 150)->nullable();
+                });
+            }
+        } catch (\Throwable $e) {
+            \Log::warning('ensureVirtualAccountColumns notice: ' . $e->getMessage());
+        }
+    }
+
+    /**
+     * Get (or lazily provision) the user's dedicated virtual account for top-ups.
+     * Falls back gracefully when Paystack DVA is unavailable — the mobile app
+     * then shows the card/bank-transfer top-up flow instead of an account.
+     */
+    public function virtualAccount(Request $request)
+    {
+        $user = Auth::user();
+        $this->ensureVirtualAccountColumns();
+
+        if (!empty($user->virtual_account_number)) {
+            return response()->json([
+                'success' => true,
+                'data' => [
+                    'account_number' => $user->virtual_account_number,
+                    'bank_name' => $user->virtual_account_bank,
+                    'account_name' => $user->virtual_account_name,
+                    'provisioned' => true,
+                ],
+            ]);
+        }
+
+        if (empty($user->email)) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Add an email address to your profile to get a dedicated account number.',
+            ]);
+        }
+
+        $customerCode = $this->paystackService->ensureCustomer($user);
+        $dva = $customerCode ? $this->paystackService->assignDedicatedAccount($customerCode) : null;
+
+        if (!$dva) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Your dedicated account is being set up. Meanwhile, use card top-up.',
+            ]);
+        }
+
+        $user->forceFill([
+            'virtual_account_number' => $dva['account_number'],
+            'virtual_account_bank' => $dva['bank_name'],
+            'virtual_account_name' => $dva['account_name'] ?: strtoupper($user->name ?? $user->email),
+        ])->save();
+
+        return response()->json([
+            'success' => true,
+            'data' => [
+                'account_number' => $user->virtual_account_number,
+                'bank_name' => $user->virtual_account_bank,
+                'account_name' => $user->virtual_account_name,
+                'provisioned' => true,
+            ],
+        ]);
+    }
+
 
     /**
      * Get the authenticated user's wallet details and recent transactions.
@@ -325,56 +400,26 @@ class WalletController extends Controller
     public function requestPayout(Request $request)
     {
         $request->validate([
-            'amount' => 'required|numeric|min:500',
-            'bank_code' => 'required|string',
-            'account_number' => 'required|string'
+            'amount' => 'required|numeric|min:1000|max:5000000',
+            'bank_code' => 'nullable|string',
+            'account_number' => 'nullable|string',
         ]);
 
         $user = Auth::user();
-        $wallet = $user->wallet;
-
-        if (!$wallet || $wallet->balance < $request->amount) {
-            return response()->json([
-                'success' => false,
-                'message' => 'Insufficient wallet balance.'
-            ], 422);
+        $clean = trim(str_replace([',', '₦', 'NGN'], '', (string) $request->amount));
+        if (!preg_match('/^\d+(?:\.\d{1,2})?$/', $clean)) {
+            return response()->json(['success' => false, 'error_code' => 'INVALID_AMOUNT', 'message' => 'Invalid payout amount.'], 422);
+        }
+        $amountKobo = \App\Support\Money::toKobo($clean);
+        $idempotencyKey = $request->header('Idempotency-Key') ?: $request->input('idempotency_key');
+        if (!$idempotencyKey) {
+            return response()->json(['success' => false, 'error_code' => 'IDEMPOTENCY_KEY_REQUIRED'], 422);
         }
 
-        try {
-            // Deduct from wallet immediately
-            $wallet->decrement('balance', $request->amount);
+        $result = app(\App\Services\CommercialTransactionService::class)
+            ->executePayoutReservation($user, $amountKobo, (string) $idempotencyKey);
 
-            // Create payout record
-            $wallet->transactions()->create([
-                'type' => 'withdrawal',
-                'amount' => $request->amount,
-                'reference' => 'wdr_' . \Illuminate\Support\Str::random(10),
-                'description' => 'Automated Bank Payout',
-                'status' => 'processing',
-            ]);
-
-            // Call automated payout API
-            $response = $this->paymentService->processTransfer(
-                $user,
-                (float) $request->amount,
-                $request->bank_code,
-                $request->account_number
-            );
-
-            return response()->json([
-                'success' => true,
-                'message' => 'Payout processed successfully. Funds are on the way to your bank account.'
-            ]);
-
-        } catch (RuntimeException $e) {
-            // Rollback deduction if API call fails
-            $wallet->increment('balance', $request->amount);
-            
-            return response()->json([
-                'success' => false,
-                'message' => $e->getMessage()
-            ], 422);
-        }
+        return response()->json($result, (int) ($result['status'] ?? 422));
     }
 
     /**

@@ -168,7 +168,7 @@ export default function MapLocationPickerModal({ visible, onClose, placeType = '
 
           {/* Address Input */}
           <View className="bg-slate-950 border border-slate-800 rounded-2xl p-3.5 mb-3">
-            <Text className="text-slate-500 text-[10px] font-mono uppercase tracking-wider mb-1">SELECTED ADDRESS</Text>
+            <Text style={{ letterSpacing: 0.5 }} className="text-slate-500 text-[10px] font-mono uppercase mb-1">SELECTED ADDRESS</Text>
             <TextInput
               value={address}
               onChangeText={setAddress}
@@ -190,7 +190,7 @@ export default function MapLocationPickerModal({ visible, onClose, placeType = '
             ) : (
               <>
                 <Ionicons name="locate" size={16} color="#10b981" style={{ marginRight: 6 }} />
-                <Text className="text-emerald-400 font-bold text-xs uppercase tracking-wider">
+                <Text style={{ letterSpacing: 0.6 }} className="text-emerald-400 font-bold text-xs uppercase">
                   Detect Live GPS Location
                 </Text>
               </>
@@ -204,7 +204,7 @@ export default function MapLocationPickerModal({ visible, onClose, placeType = '
             </TouchableOpacity>
 
             <TouchableOpacity onPress={handleConfirmSave} className="flex-1 bg-emerald-500 active:bg-emerald-600 py-3.5 rounded-xl items-center shadow-lg shadow-emerald-500/25">
-              <Text className="text-white font-bold text-xs uppercase tracking-wider">Set Location</Text>
+              <Text style={{ letterSpacing: 0.6 }} className="text-white font-bold text-xs uppercase">Set Location</Text>
             </TouchableOpacity>
           </View>
         </View>

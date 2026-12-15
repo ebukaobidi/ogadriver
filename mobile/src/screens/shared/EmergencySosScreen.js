@@ -66,7 +66,7 @@ export default function EmergencySosScreen({ navigation }) {
           <View className="w-24 h-24 rounded-full bg-red-500/20 border-4 border-red-500 items-center justify-center mb-5">
             <Ionicons name="warning" size={48} color="#ef4444" />
           </View>
-          <Text className="text-white text-3xl font-normal uppercase text-center tracking-tight">EMERGENCY SOS</Text>
+          <Text style={{ letterSpacing: -0.75 }} className="text-white text-3xl font-normal uppercase text-center">EMERGENCY SOS</Text>
           <Text className="text-slate-400 text-xs text-center mt-2 px-4 leading-relaxed font-mono">
             Pressing confirm dispatches your live encrypted GPS tracking beacon and rapid armed relay to OgaDriver Safety Desk and registered Next of Kin.
           </Text>
@@ -115,7 +115,7 @@ export default function EmergencySosScreen({ navigation }) {
           {dispatching ? (
             <ActivityIndicator color="#ffffff" />
           ) : (
-            <Text className="text-white font-black uppercase tracking-widest text-base">CONFIRM EMERGENCY SOS BEACON</Text>
+            <Text style={{ letterSpacing: 1.6 }} className="text-white font-black uppercase text-base">CONFIRM EMERGENCY SOS BEACON</Text>
           )}
         </TouchableOpacity>
       ) : (

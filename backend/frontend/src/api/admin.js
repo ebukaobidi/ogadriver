@@ -169,16 +169,20 @@ export const adminService = {
   },
 
   // Subscriptions
-  getSubscriptions: async () => {
-    const response = await adminAxios.get('/subscriptions');
+  getSubscriptions: async (role = 'all', category = '') => {
+    let url = `/subscriptions?role=${role}`;
+    if (category) url += `&category=${category}`;
+    const response = await adminAxios.get(url);
     return response.data;
   },
   getSubscriptionPayments: async () => {
     const response = await adminAxios.get('/subscriptions/payments');
     return response.data;
   },
-  getSubscriptionPlans: async (role = 'employer') => {
-    const response = await adminAxios.get(`/subscriptions/plans?role=${role}`);
+  getSubscriptionPlans: async (role = 'employer', category = '') => {
+    let url = `/subscriptions/plans?role=${role}`;
+    if (category) url += `&category=${category}`;
+    const response = await adminAxios.get(url);
     return response.data;
   },
   createSubscriptionPlan: async (data) => {

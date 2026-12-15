@@ -77,6 +77,8 @@ const DriverPortal = safeLazy(() => import('./pages/DriverPortal'));
 const HirerPortal = safeLazy(() => import('./pages/HirerPortal'));
 const Onboarding = safeLazy(() => import('./pages/Onboarding'));
 const AdminDashboard = safeLazy(() => import('./pages/AdminDashboard'));
+const RidesManagement = safeLazy(() => import('./pages/admin/RidesManagement'));
+const VehicleInspectionsManagement = safeLazy(() => import('./pages/admin/VehicleInspectionsManagement'));
 const UsersManagement = safeLazy(() => import('./pages/admin/UsersManagement'));
 const UserDetail = safeLazy(() => import('./pages/admin/UserDetail'));
 const HirerManagement = safeLazy(() => import('./pages/admin/HirerManagement'));
@@ -204,7 +206,7 @@ const GoogleCallback = () => {
 
 const RoleRedirect = () => {
   const user = authService.getUser();
-  if (!user) return <Navigate to="/login" replace />;
+  if (!user) return <Navigate to="/" replace />;
   if (!user.role) return <Navigate to="/onboarding" replace />;
   
   const rawRole = typeof user.role === 'object' && user.role !== null
@@ -229,9 +231,7 @@ const RoleRedirect = () => {
 
 const HomePwaRedirect = () => {
   const isPwa = window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone;
-  if (isPwa) {
-    return <Navigate to="/login" replace />;
-  }
+  
   return <Home />;
 };
 
@@ -256,9 +256,9 @@ function App() {
               </div>
             }>
               <Routes>
-              <Route path="/login" element={<Login />} />
+              <Route path="/login" element={<Navigate to="/" replace />} />
               <Route path="/admin/login" element={<Login isAdminPortal={true} />} />
-              <Route path="/register" element={<Register />} />
+              <Route path="/register" element={<Navigate to="/" replace />} />
               <Route path="/verify" element={<Verify />} />
               <Route path="/forgot-password" element={<ForgotPassword />} />
               <Route path="/terms" element={<Terms />} />
@@ -290,6 +290,8 @@ function App() {
               <Route path="/admin/drivers/verification" element={<AdminRoute><DriverVerification /></AdminRoute>} />
               <Route path="/admin/drivers/performance" element={<AdminRoute><DriverPerformance /></AdminRoute>} />
               <Route path="/admin/drivers/blacklist" element={<AdminRoute><DriverBlacklist /></AdminRoute>} />
+              <Route path="/admin/rides" element={<AdminRoute><RidesManagement /></AdminRoute>} />
+              <Route path="/admin/drivers/inspections" element={<AdminRoute><VehicleInspectionsManagement /></AdminRoute>} />
               <Route path="/admin/jobs" element={<AdminRoute><JobManagement /></AdminRoute>} />
               <Route path="/admin/jobs/active" element={<AdminRoute><ActiveJobs /></AdminRoute>} />
               <Route path="/admin/jobs/completed" element={<AdminRoute><CompletedJobs /></AdminRoute>} />

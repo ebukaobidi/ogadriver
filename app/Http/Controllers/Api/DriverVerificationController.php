@@ -86,15 +86,28 @@ class DriverVerificationController extends Controller
             ], 422);
         }
 
-        // If driver is authenticated, link NIN and flag as verified on Driver record
+        // If driver is authenticated, link NIN and flag as verified on Driver record safely
         if ($user) {
-            $driver = Driver::where('user_id', $user->id)->first();
-            if ($driver) {
-                $driver->update([
-                    'nin' => $result['data']['nin'] ?? $request->nin,
-                    'nin_number' => $result['data']['nin'] ?? $request->nin,
-                    'biometric_verified' => true,
-                ]);
+            try {
+                $driver = Driver::where('user_id', $user->id)->first();
+                if (!$driver && $user->isDriver()) {
+                    $driver = Driver::create(['user_id' => $user->id]);
+                }
+                if ($driver) {
+                    $verifiedNin = $result['data']['nin'] ?? $request->nin;
+                    if (\Illuminate\Support\Facades\Schema::hasColumn('drivers', 'nin')) {
+                        $driver->nin = $verifiedNin;
+                    }
+                    if (\Illuminate\Support\Facades\Schema::hasColumn('drivers', 'nin_number')) {
+                        $driver->nin_number = $verifiedNin;
+                    }
+                    if (\Illuminate\Support\Facades\Schema::hasColumn('drivers', 'biometric_verified')) {
+                        $driver->biometric_verified = true;
+                    }
+                    $driver->save();
+                }
+            } catch (\Throwable $e) {
+                \Illuminate\Support\Facades\Log::warning('NIN driver record update notice: ' . $e->getMessage());
             }
         }
 
@@ -123,8 +136,13 @@ class DriverVerificationController extends Controller
             $resolved = $paystackService->resolveAccount($request->account_number, $request->bank_code);
         }
 
-        $user = auth('sanctum')->user() ?? auth()->user();
-        $accountName = $resolved['account_name'] ?? ($user ? $user->name : 'VERIFIED ACCOUNT HOLDER');
+        if (!$resolved || empty($resolved['account_name'])) {
+            return response()->json([
+                'success' => false,
+                'status' => 'provider_unavailable',
+                'message' => 'Bank account verification provider is currently unavailable or account could not be resolved.',
+            ], 422);
+        }
 
         return response()->json([
             'success' => true,
@@ -132,7 +150,7 @@ class DriverVerificationController extends Controller
             'data' => [
                 'account_number' => $request->account_number,
                 'bank_code' => $request->bank_code,
-                'account_name' => $accountName,
+                'account_name' => $resolved['account_name'],
                 'verified' => true,
                 'verified_at' => now()->toIso8601String(),
             ]

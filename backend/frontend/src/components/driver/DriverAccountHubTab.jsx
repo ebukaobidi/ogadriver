@@ -503,7 +503,7 @@ export default function DriverAccountHubTab({
         <div className="relative z-10">
           <h3 className="text-xl font-bold text-white mb-2">Referral Earnings</h3>
           <p className="mb-5 text-sm text-slate-300">
-            Invite other drivers to OgaDriver and earn {currencySymbol}{independentBonus} for every Independent Operator and {currencySymbol}{fleetBonus} for every Fleet Operative.
+            Invite other drivers to OgaDriver and earn {currencySymbol}{independentBonus} for every Independent Operator and {currencySymbol}{fleetBonus} for every Driver Partner.
           </p>
 
           {/* Referral bonus gate notice */}

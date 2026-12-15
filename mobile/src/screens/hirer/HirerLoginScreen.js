@@ -1,17 +1,32 @@
 import React, { useState } from 'react';
-import { View, Text, TextInput, TouchableOpacity, KeyboardAvoidingView, Platform, Image, ActivityIndicator, Alert, ScrollView } from 'react-native';
+import {
+  View,
+  Text,
+  TextInput,
+  TouchableOpacity,
+  KeyboardAvoidingView,
+  Platform,
+  Image,
+  ActivityIndicator,
+  Alert,
+  ScrollView,
+} from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { Ionicons } from '@expo/vector-icons';
 import * as SecureStore from 'expo-secure-store';
 import { authService } from '../../api/api';
-export default function HirerLoginScreen({ navigation, route }) {
+import ForgotPasswordModal from '../../components/ForgotPasswordModal';
 
+export default function HirerLoginScreen({ navigation, route }) {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [forgotVisible, setForgotVisible] = useState(false);
 
   const handleLogin = async () => {
-    if (!email || !password) {
-      Alert.alert('Missing Fields', 'Please enter your email and password');
+    if (!email.trim() || !password) {
+      Alert.alert('Missing Fields', 'Please enter your email or phone and password.');
       return;
     }
     setLoading(true);
@@ -22,121 +37,177 @@ export default function HirerLoginScreen({ navigation, route }) {
         await SecureStore.setItemAsync('active_user_mode', 'hirer');
       }
       const data = await authService.login({ email: email.trim(), password });
-      if (route.params && route.params.onLogin) {
+      if (route?.params?.onLogin) {
         route.params.onLogin(data.user);
       }
     } catch (error) {
-      const msg = error.response?.data?.message || error.message || 'Invalid credentials';
-      Alert.alert('Login Failed', msg);
+      let msg = 'Invalid login credentials.';
+      const resData = error.response?.data;
+      if (typeof resData?.message === 'string' && resData.message.trim()) {
+        msg = resData.message;
+      } else if (resData?.errors && typeof resData.errors === 'object') {
+        const list = Object.values(resData.errors).flat();
+        if (list.length > 0 && typeof list[0] === 'string') msg = list[0];
+      } else if (typeof resData === 'string' && resData.trim() && !resData.startsWith('<')) {
+        msg = resData;
+      } else if (typeof error.message === 'string' && error.message.trim()) {
+        msg = error.message;
+      }
+      Alert.alert('Login Failed', String(msg));
     } finally {
       setLoading(false);
     }
   };
 
-
-
-
-
-
-
   return (
-    <SafeAreaView className="flex-1 bg-[#090d16]">
+    <SafeAreaView style={{ flex: 1, backgroundColor: '#090d16' }}>
       <KeyboardAvoidingView
-        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-        className="flex-1"
+        style={{ flex: 1 }}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
       >
-        <ScrollView contentContainerStyle={{ flexGrow: 1 }} keyboardShouldPersistTaps="handled">
-          <View className="flex-1 px-6 justify-center pb-10 pt-12">
+        <ScrollView
+          style={{ flex: 1 }}
+          contentContainerStyle={{ flexGrow: 1, justifyContent: 'center', paddingHorizontal: 24, paddingVertical: 32 }}
+          keyboardShouldPersistTaps="handled"
+          showsVerticalScrollIndicator={false}
+        >
+          {/* Logo Section */}
+          <View style={{ alignItems: 'center', marginBottom: 28 }}>
+            <Image
+              source={require('../../../assets/logo.png')}
+              style={{ width: 200, height: 64 }}
+              resizeMode="contain"
+            />
+            <Text style={{ fontSize: 30, fontWeight: '900', color: '#ffffff', marginTop: 12, letterSpacing: 2 }}>
+              OgaDriver
+            </Text>
+            <Text style={{ color: '#00e588', fontWeight: '700', fontSize: 12, letterSpacing: 3, textTransform: 'uppercase', marginTop: 4 }}>
+              Ride & Hire
+            </Text>
+          </View>
 
-            {/* Logo Section */}
-            <View className="items-center mb-8">
-              <Image
-                source={require('../../../assets/logo.png')}
-                style={{ width: 220, height: 70 }}
-                resizeMode="contain"
-                className="mb-2"
+          {/* Welcome Text */}
+          <View style={{ marginBottom: 24 }}>
+            <Text style={{ fontSize: 24, fontWeight: '700', color: '#ffffff', marginBottom: 4 }}>
+              Welcome back
+            </Text>
+            <Text style={{ color: '#94a3b8', fontSize: 14 }}>
+              Book a ride or hire a verified driver.
+            </Text>
+          </View>
+
+          {/* Input Forms */}
+          <View style={{ marginBottom: 16 }}>
+            <View style={{ marginBottom: 16 }}>
+              <Text style={{ color: '#ffffff', fontSize: 14, marginBottom: 8, fontWeight: '500' }}>
+                Email or Phone
+              </Text>
+              <TextInput
+                style={{
+                  backgroundColor: '#12192b',
+                  borderColor: '#334155',
+                  borderWidth: 1,
+                  borderRadius: 12,
+                  paddingHorizontal: 16,
+                  paddingVertical: 15,
+                  color: '#ffffff',
+                  fontSize: 16,
+                }}
+                placeholder="rider@ogadriver.ng"
+                placeholderTextColor="#64748B"
+                value={email}
+                onChangeText={setEmail}
+                keyboardType="email-address"
+                autoCapitalize="none"
               />
-              <Text className="text-3xl font-black text-white mt-4 tracking-widest">OgaDriver</Text>
-              <Text className="text-brandMint font-bold text-xs tracking-[0.3em] uppercase mt-1">Rider</Text>
             </View>
 
-            {/* Welcome Text */}
-            <View className="mb-8">
-              <Text className="text-2xl font-bold text-white mb-2 tracking-tight">Welcome back</Text>
-              <Text className="text-slate-400 text-sm">Book a ride and move with OgaDriver.</Text>
-            </View>
-
-            {/* Input Forms */}
-            <View className="space-y-5 mb-2">
-              <View>
-                <Text className="text-white text-sm mb-2 font-medium">Email</Text>
+            <View style={{ marginBottom: 8 }}>
+              <Text style={{ color: '#ffffff', fontSize: 14, marginBottom: 8, fontWeight: '500' }}>
+                Password
+              </Text>
+              <View
+                style={{
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  backgroundColor: '#12192b',
+                  borderColor: '#334155',
+                  borderWidth: 1,
+                  borderRadius: 12,
+                  paddingHorizontal: 16,
+                }}
+              >
                 <TextInput
-                  className="bg-[#12192b] border border-slate-700/80 rounded-xl px-4 py-4 text-white text-base focus:border-brandMint"
-                  placeholder="Enter your email"
-                  placeholderTextColor="#64748B"
-                  value={email}
-                  onChangeText={setEmail}
-                  keyboardType="email-address"
-                  autoCapitalize="none"
-                />
-              </View>
-
-              <View>
-                <Text className="text-white text-sm mb-2 font-medium">Password</Text>
-                <TextInput
-                  className="bg-[#12192b] border border-slate-700/80 rounded-xl px-4 py-4 text-white text-base focus:border-brandMint"
+                  style={{ flex: 1, paddingVertical: 15, color: '#ffffff', fontSize: 16 }}
                   placeholder="Enter your password"
                   placeholderTextColor="#64748B"
                   value={password}
                   onChangeText={setPassword}
-                  secureTextEntry
+                  secureTextEntry={!showPassword}
                 />
+                <TouchableOpacity onPress={() => setShowPassword(!showPassword)} style={{ padding: 8 }}>
+                  <Ionicons
+                    name={showPassword ? 'eye-off-outline' : 'eye-outline'}
+                    size={20}
+                    color="#94a3b8"
+                  />
+                </TouchableOpacity>
               </View>
-
-              <TouchableOpacity className="items-end mt-2 mb-4">
-                <Text className="text-brandMint text-sm font-medium">Forgot password?</Text>
-              </TouchableOpacity>
             </View>
 
-            {/* Buttons Container */}
-            <View className="items-center w-full">
-              {/* Login Button */}
-              <TouchableOpacity
-                className={`bg-brandMint py-4 rounded-xl items-center justify-center w-full mt-2 ${loading ? 'opacity-70' : ''}`}
-                onPress={handleLogin}
-                disabled={loading}
-                activeOpacity={0.8}
-              >
-                {loading ? (
-                  <ActivityIndicator color="#090d16" />
-                ) : (
-                  <Text className="text-[#090d16] font-bold text-lg">Sign in</Text>
-                )}
-              </TouchableOpacity>
+            <TouchableOpacity
+              onPress={() => setForgotVisible(true)}
+              style={{ alignSelf: 'flex-end', paddingVertical: 4, marginTop: 4 }}
+            >
+              <Text style={{ color: '#00e588', fontSize: 13, fontWeight: '600' }}>Forgot password?</Text>
+            </TouchableOpacity>
+          </View>
 
-              {/* Google Sign In Button */}
-              <TouchableOpacity
-                className="bg-transparent border border-slate-600 py-4 rounded-xl items-center justify-center w-full mt-4 flex-row active:bg-slate-800/50"
-                disabled={loading}
-                activeOpacity={0.8}
-              >
-                <Ionicons name="logo-google" size={20} color="#ffffff" />
-                <Text className="text-white font-bold text-base ml-3">Continue with Google</Text>
-              </TouchableOpacity>
-            </View>
+          {/* Sign In Button */}
+          <TouchableOpacity
+            style={{
+              backgroundColor: '#00e588',
+              paddingVertical: 16,
+              borderRadius: 12,
+              alignItems: 'center',
+              justifyContent: 'center',
+              width: '100%',
+              marginTop: 8,
+              opacity: loading ? 0.7 : 1,
+            }}
+            onPress={handleLogin}
+            disabled={loading}
+            activeOpacity={0.8}
+          >
+            {loading ? (
+              <ActivityIndicator color="#090d16" />
+            ) : (
+              <Text style={{ color: '#090d16', fontWeight: '700', fontSize: 17 }}>Sign in</Text>
+            )}
+          </TouchableOpacity>
 
-            {/* Register Link */}
-            <View className="flex-row justify-center mt-10">
-              <Text className="text-slate-400 text-sm">Don't have an account? </Text>
-              <TouchableOpacity onPress={() => navigation.navigate('Register')}>
-                <Text className="text-brandMint font-bold text-sm underline">Create an account</Text>
-              </TouchableOpacity>
-            </View>
-
+          {/* Register Link */}
+          <View style={{ flexDirection: 'row', justifyContent: 'center', marginTop: 32 }}>
+            <Text style={{ color: '#94a3b8', fontSize: 14 }}>Don't have an account? </Text>
+            <TouchableOpacity
+              activeOpacity={0.7}
+              onPress={() => {
+                try {
+                  navigation.navigate('Register');
+                } catch (e) {
+                  console.warn('Navigation error', e);
+                }
+              }}
+            >
+              <Text style={{ color: '#00e588', fontWeight: '700', fontSize: 14, textDecorationLine: 'underline' }}>
+                Create an account
+              </Text>
+            </TouchableOpacity>
           </View>
         </ScrollView>
       </KeyboardAvoidingView>
+
+      <ForgotPasswordModal visible={forgotVisible} onClose={() => setForgotVisible(false)} />
     </SafeAreaView>
   );
-
 }

@@ -45,6 +45,30 @@ class DriverVehicle extends Model
         'roadworthiness_expiry_date' => 'date',
     ];
 
+    protected $appends = [
+        'front_photo_url',
+        'side_photo_url',
+        'interior_photo_url',
+    ];
+
+    public function getFrontPhotoUrlAttribute(): ?string
+    {
+        if (!$this->front_photo) return null;
+        return str_starts_with($this->front_photo, 'http') ? $this->front_photo : asset('storage/' . $this->front_photo);
+    }
+
+    public function getSidePhotoUrlAttribute(): ?string
+    {
+        if (!$this->side_photo) return null;
+        return str_starts_with($this->side_photo, 'http') ? $this->side_photo : asset('storage/' . $this->side_photo);
+    }
+
+    public function getInteriorPhotoUrlAttribute(): ?string
+    {
+        if (!$this->interior_photo) return null;
+        return str_starts_with($this->interior_photo, 'http') ? $this->interior_photo : asset('storage/' . $this->interior_photo);
+    }
+
     public function driver(): BelongsTo
     {
         return $this->belongsTo(Driver::class);

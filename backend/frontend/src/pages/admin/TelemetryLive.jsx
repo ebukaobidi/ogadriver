@@ -79,7 +79,7 @@ function TelemetryLive() {
               <h1 className="text-2xl font-black text-white flex items-center gap-2">
                 Live GPS Radar
               </h1>
-              <p className="text-slate-400 mt-1">Real-time geographical tracking for all deployed Operatives.</p>
+              <p className="text-slate-400 mt-1">Real-time geographical tracking for all active Drivers.</p>
             </div>
             
             <button className="flex items-center gap-2 px-4 py-2 bg-slate-900 border border-slate-800 rounded-xl hover:border-blue-500 text-slate-400 hover:text-white transition-colors text-xs font-bold uppercase tracking-wider">

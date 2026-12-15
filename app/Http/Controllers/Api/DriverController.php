@@ -12,6 +12,8 @@ use App\Models\Wallet;
 use App\Events\DriverLocationUpdated;
 use Illuminate\Http\Request;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\RateLimiter;
 
@@ -73,14 +75,23 @@ class DriverController extends Controller
             return response()->json(['success' => false, 'message' => 'Unauthorized'], 403);
         }
 
+        $user = $request->user();
         $wallet = Wallet::where('user_id', $driver->user_id)->first();
         if (!$wallet) {
             return response()->json([
                 'success' => true,
                 'data' => [
                     'today_earnings' => 0,
+                    'this_week' => 0,
                     'month_earnings' => 0,
                     'total_earnings' => 0,
+                    'rides_earnings' => 0,
+                    'hire_earnings' => 0,
+                    'wallet_balance' => 0,
+                    'bank_name' => $user->bank_name ?? null,
+                    'bank_code' => $user->bank_code ?? null,
+                    'account_number' => $user->account_number ?? null,
+                    'account_name' => $user->account_name ?? $user->name ?? null,
                 ],
             ]);
         }
@@ -108,6 +119,11 @@ class DriverController extends Controller
                 'total_earnings' => (float) $totalEarned,
                 'rides_earnings' => (float) $ridesEarnings,
                 'hire_earnings' => (float) $hireEarnings,
+                'wallet_balance' => (float) ($wallet->available_balance ?? $wallet->balance ?? 0),
+                'bank_name' => $user->bank_name ?? null,
+                'bank_code' => $user->bank_code ?? null,
+                'account_number' => $user->account_number ?? null,
+                'account_name' => $user->account_name ?? $user->name ?? null,
             ],
         ]);
     }
@@ -202,6 +218,50 @@ class DriverController extends Controller
         return response()->json([
             'success' => true,
             'data' => $driver,
+        ]);
+    }
+
+    /**
+     * Destination corridor presets for the driver's own GPS history — places
+     * THIS driver has actually been (grouped driver_locations breadcrumbs),
+     * never random suggestions.
+     */
+    public function destinationPresets(Request $request): JsonResponse
+    {
+        $user = $request->user();
+        $driver = $user->driver;
+
+        if (!$driver || !Schema::hasTable('driver_locations')) {
+            return response()->json(['success' => true, 'data' => []]);
+        }
+
+        $presets = DB::table('driver_locations')
+            ->where('driver_id', $driver->id)
+            ->whereNotNull('address')
+            ->where('address', '!=', '')
+            ->select(
+                'address',
+                DB::raw('COUNT(*) as visits'),
+                DB::raw('MAX(recorded_at) as last_at'),
+                DB::raw('AVG(latitude) as latitude'),
+                DB::raw('AVG(longitude) as longitude')
+            )
+            ->groupBy('address')
+            ->orderByDesc('visits')
+            ->orderByDesc('last_at')
+            ->limit(6)
+            ->get()
+            ->map(fn ($row) => [
+                'address' => $row->address,
+                'visits' => (int) $row->visits,
+                'last_visit' => $row->last_at,
+                'latitude' => round((float) $row->latitude, 6),
+                'longitude' => round((float) $row->longitude, 6),
+            ]);
+
+        return response()->json([
+            'success' => true,
+            'data' => $presets,
         ]);
     }
 
@@ -389,12 +449,16 @@ class DriverController extends Controller
         $driver = Driver::findOrFail($id);
         $status = $request->input('status', 'online');
 
-        $this->locationService->updateDriverLocation(
-            $driver->id,
-            (float) $request->latitude,
-            (float) $request->longitude,
-            $status
-        );
+        try {
+            $this->locationService->updateDriverLocation(
+                $driver->id,
+                (float) $request->latitude,
+                (float) $request->longitude,
+                $status
+            );
+        } catch (\Throwable $e) {
+            \Illuminate\Support\Facades\Log::warning('Location cache sync skipped during updateLocation: ' . $e->getMessage());
+        }
 
         // Ghost Protocol: Red Zone Breach Check
         if ($status === 'on_trip') {
@@ -420,12 +484,16 @@ class DriverController extends Controller
         }
 
         // Broadcast location update to hirers who favorited this driver
-        broadcast(new DriverLocationUpdated(
-            $driver,
-            (float) $request->latitude,
-            (float) $request->longitude,
-            $status
-        ));
+        try {
+            broadcast(new DriverLocationUpdated(
+                $driver,
+                (float) $request->latitude,
+                (float) $request->longitude,
+                $status
+            ));
+        } catch (\Throwable $e) {
+            // Non-blocking broadcast during active trip tracking
+        }
 
         return response()->json([
             'success' => true,
@@ -484,20 +552,37 @@ class DriverController extends Controller
                     'message' => 'Vehicle required: You are currently registered as a Chauffeur Operative without a car. To receive on-demand ride hailing dispatches, please register a personally owned vehicle in your Profile.',
                 ], 422);
             }
+
+            // 3. Phase 02B: Authoritative backend Ride eligibility enforcement
+            if ($driver->user) {
+                $eligibility = app(\App\Services\DriverEligibilityService::class)->evaluate($driver->user);
+                if (!($eligibility['capabilities']['can_accept_ride'] ?? false)) {
+                    return response()->json([
+                        'success' => false,
+                        'error_code' => 'RIDE_ELIGIBILITY_REQUIRED',
+                        'message' => 'Complete your ride verification and activate a valid ride subscription before going online.',
+                        'blocking_reasons' => $eligibility['blocking_reasons'] ?? [],
+                    ], 403);
+                }
+            }
         }
 
         $driver->update(['is_online' => $targetOnline]);
 
-        // Update Redis location service
-        if ($driver->is_online && $driver->current_latitude && $driver->current_longitude) {
-            $this->locationService->updateDriverLocation(
-                $driver->id,
-                $driver->current_latitude,
-                $driver->current_longitude,
-                'online'
-            );
-        } else {
-            $this->locationService->removeDriverLocation($driver->id, 'online');
+        // Update Redis location service (gracefully degrade if Redis is unavailable)
+        try {
+            if ($driver->is_online && $driver->current_latitude && $driver->current_longitude) {
+                $this->locationService->updateDriverLocation(
+                    $driver->id,
+                    $driver->current_latitude,
+                    $driver->current_longitude,
+                    'online'
+                );
+            } else {
+                $this->locationService->removeDriverLocation($driver->id, 'online');
+            }
+        } catch (\Throwable $e) {
+            \Illuminate\Support\Facades\Log::warning('Redis location sync skipped during toggleOnline: ' . $e->getMessage());
         }
 
         return response()->json([
@@ -577,6 +662,52 @@ class DriverController extends Controller
     }
 
     /**
+     * Centralized Driver Eligibility Evaluation (Phase 02A.1)
+     */
+    public function getEligibility(Request $request, \App\Services\DriverEligibilityService $eligibility): JsonResponse
+    {
+        $user = $request->user();
+        return response()->json([
+            'success' => true,
+            'data' => $eligibility->evaluate($user),
+        ]);
+    }
+
+    /**
+     * Authorized Private Document Access (owner or active admin only)
+     */
+    public function downloadDocument(Request $request, string $driverId, string $documentId)
+    {
+        $user = $request->user();
+        $isOwner = $user && $user->driver && (int) $user->driver->id === (int) $driverId;
+        $isAdmin = $user && $user->isAnyAdmin();
+
+        if (!$isOwner && !$isAdmin) {
+            return response()->json(['success' => false, 'message' => 'Unauthorized document access.'], 403);
+        }
+
+        $doc = \App\Models\DriverDocument::where('id', $documentId)
+            ->where('driver_id', $driverId)
+            ->first();
+
+        if (!$doc) {
+            return response()->json(['success' => false, 'message' => 'Document not found.'], 404);
+        }
+
+        $privateDisk = \Illuminate\Support\Facades\Storage::disk('local');
+        $publicDisk = \Illuminate\Support\Facades\Storage::disk('public');
+
+        if ($privateDisk->exists($doc->file_path)) {
+            return $privateDisk->response($doc->file_path);
+        }
+        if ($publicDisk->exists($doc->file_path)) {
+            return $publicDisk->response($doc->file_path);
+        }
+
+        return response()->json(['success' => false, 'message' => 'Document file not found in storage.'], 404);
+    }
+
+    /**
      * Get driver documents
      */
     public function getDocuments(Request $request, string $id): JsonResponse
@@ -621,12 +752,14 @@ class DriverController extends Controller
             }
             RateLimiter::hit($key, 3600); // 1 hour window
 
+            $isPhotoDoc = in_array($request->document_type, ['profile_photo', 'government_id', 'nin_slip', 'vehicle_exterior', 'vehicle_interior', 'guarantor_a_id', 'guarantor_b_id', 'guarantor_form_a', 'guarantor_form_b']);
+
             $request->validate([
-                'document_type' => 'required|in:drivers_license,medical_certificate,police_clearance,insurance,vehicle_registration,guarantor_form_a,guarantor_form_b,lasdri_card',
-                'file' => 'required|file|mimes:pdf,jpg,jpeg,png|max:5120', // Max 5MB
+                'document_type' => 'required|in:drivers_license,government_id,nin_slip,profile_photo,medical_certificate,police_clearance,insurance,vehicle_registration,guarantor_form_a,guarantor_form_b,guarantor_a_id,guarantor_b_id,lasdri_card,vehicle_exterior,vehicle_interior',
+                'file' => 'required|file|mimes:pdf,jpg,jpeg,png|max:10240', // Max 10MB
                 'document_number' => 'nullable|string',
                 'issue_date' => 'nullable|date',
-                'expiry_date' => 'required|date|after_or_equal:today',
+                'expiry_date' => $isPhotoDoc ? 'nullable|date' : 'required|date|after_or_equal:today',
             ]);
 
             $driver = Driver::findOrFail($id);
@@ -704,7 +837,22 @@ class DriverController extends Controller
                 }
             }
 
-            $uploadDisk = config('filesystems.default', 'public');
+            // Phase 02B: Sensitive identity and vetting documents MUST be stored on private local disk
+            $sensitiveTypes = [
+                'drivers_license',
+                'government_id',
+                'nin_slip',
+                'profile_photo',
+                'medical_certificate',
+                'police_clearance',
+                'guarantor_form_a',
+                'guarantor_form_b',
+                'guarantor_a_id',
+                'guarantor_b_id',
+                'lasdri_card',
+            ];
+            $isSensitive = in_array($request->document_type, $sensitiveTypes, true);
+            $uploadDisk = $isSensitive ? 'local' : config('filesystems.default', 'public');
             $filePath = $file->store('driver-documents', $uploadDisk);
 
             // Create document record
@@ -719,14 +867,29 @@ class DriverController extends Controller
                 'ocr_data' => $ocrMeta,
             ]);
 
-            // Add file URL for immediate access
-            $document->file_url = Storage::disk($uploadDisk)->url($filePath);
+            // Return authorized download endpoint for sensitive documents (never public URL)
+            $document->file_url = $isSensitive
+                ? url("/api/drivers/{$driver->id}/documents/{$document->id}/download")
+                : Storage::disk($uploadDisk)->url($filePath);
 
             // If uploading guarantor forms, set the driver's guarantor status to pending
             if ($request->document_type === 'guarantor_form_a') {
                 $driver->update(['guarantor_a_status' => 'pending']);
             } elseif ($request->document_type === 'guarantor_form_b') {
                 $driver->update(['guarantor_b_status' => 'pending']);
+            } elseif ($request->document_type === 'vehicle_exterior') {
+                if ($driver->vehicle) {
+                    $driver->vehicle->update([
+                        'front_photo' => $filePath,
+                        'side_photo' => $filePath,
+                    ]);
+                }
+            } elseif ($request->document_type === 'vehicle_interior') {
+                if ($driver->vehicle) {
+                    $driver->vehicle->update([
+                        'interior_photo' => $filePath,
+                    ]);
+                }
             }
 
             // Dispatch OCR background job
@@ -1710,6 +1873,84 @@ public function getExpiringDocuments(Request $request, string $id): JsonResponse
                 'boosted_until' => $driver->boosted_until->toIso8601String(),
                 'wallet_balance' => (float)$wallet->balance,
             ]
+        ]);
+    }
+
+    /**
+     * Issue a server-persisted authoritative commercial quote (Phase 06.2A.2 / Ticket F02).
+     */
+    public function issueCommercialQuote(Request $request): JsonResponse
+    {
+        $user = $request->user();
+        if (!$user) {
+            return response()->json(['success' => false, 'message' => 'Unauthenticated.'], 401);
+        }
+
+        $validated = $request->validate([
+            'activity' => 'required|string',
+            'opportunity_id' => 'nullable|string',
+            'plan_id' => 'nullable',
+            'price' => 'nullable',
+            'amount' => 'nullable',
+            'amount_kobo' => 'nullable',
+            'charge_kobo' => 'nullable',
+            'nominal_fee_kobo' => 'nullable',
+            'currency' => 'nullable|string',
+        ]);
+
+        $clientContext = $request->only([
+            'plan_id',
+            'price',
+            'amount',
+            'amount_kobo',
+            'charge_kobo',
+            'nominal_fee_kobo',
+            'currency',
+        ]);
+
+        $result = app(\App\Services\CommercialTransactionService::class)->issueQuote(
+            $user,
+            $validated['activity'],
+            isset($validated['opportunity_id']) ? (string) $validated['opportunity_id'] : null,
+            null,
+            $clientContext
+        );
+
+        return response()->json($result, (int) ($result['status'] ?? 201));
+    }
+
+    /**
+     * Persist explicit Partner service participation preference (Phase 04.1).
+     * Separates service preference from vehicle ownership without requiring a new account.
+     */
+    public function updateServicePreference(Request $request, string $id): JsonResponse
+    {
+        $user = $request->user();
+        if (!$user->isSuperAdmin() && (!$user->driver || (string) $user->driver->id !== (string) $id)) {
+            return response()->json(['success' => false, 'message' => 'Unauthorized'], 403);
+        }
+
+        $validated = $request->validate([
+            'service_category' => 'required|in:professional_hire,ride,dual_service',
+        ]);
+
+        $driver = Driver::findOrFail($id);
+        $rawPrefs = $driver->operative_preferences;
+        $prefs = is_string($rawPrefs) ? (json_decode($rawPrefs, true) ?: []) : (is_array($rawPrefs) ? $rawPrefs : []);
+        $prefs['service_category'] = $validated['service_category'];
+        $prefs['updated_at'] = now()->toIso8601String();
+
+        $driver->forceFill(['operative_preferences' => json_encode($prefs)])->save();
+
+        $eligibility = app(\App\Services\DriverEligibilityService::class)->evaluate($driver->user ?? $user);
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Service preference updated.',
+            'data' => [
+                'service_category' => $validated['service_category'],
+                'eligibility' => $eligibility,
+            ],
         ]);
     }
 

@@ -124,7 +124,7 @@ const DriverStatusScreen = ({
     },
     {
       value: 'driver_only',
-      title: 'Fleet Operative',
+      title: 'Driver Partner',
       subtitle: 'Professional Chauffeur / Employer-Assigned Vehicle',
       description: 'Drive employer-provided vehicles, corporate VIP fleets, and full-time executive placements.',
       icon: Briefcase,
@@ -142,8 +142,8 @@ const DriverStatusScreen = ({
     {
       value: 'both',
       title: 'Hybrid Operator',
-      subtitle: 'Ride-Hailing & Corporate Private Chauffeur',
-      description: 'Maximum earning versatility: dispatch on-demand rides with your vehicle and take verified executive chauffeur contracts.',
+      subtitle: 'Ride-Hailing & Corporate Personal Driver',
+      description: 'Maximum earning versatility: dispatch on-demand rides with your vehicle and take verified executive driver contracts.',
       icon: UserCheck,
       color: 'purple',
       badge: 'Hybrid Dedicated Track',

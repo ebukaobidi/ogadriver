@@ -106,7 +106,7 @@ export default function TermsAndPrivacyScreen({ navigation }) {
               }}
               className="p-4 rounded-2xl border mb-4"
             >
-              <Text className="text-emerald-600 font-bold text-xs uppercase tracking-wider mb-1">
+              <Text style={{ letterSpacing: 0.6 }} className="text-emerald-600 font-bold text-xs uppercase mb-1">
                 Charter Overview
               </Text>
               <Text style={{ color: isDark ? '#ffffff' : '#0f172a' }} className="text-xs leading-5">
@@ -127,7 +127,7 @@ export default function TermsAndPrivacyScreen({ navigation }) {
             {/* Section 2 */}
             <View className="mb-4">
               <Text style={{ color: isDark ? '#ffffff' : '#0f172a' }} className="font-bold text-sm mb-1.5">
-                2. On-Demand Ride & Chauffeur Hire Services
+                2. On-Demand Ride & Driver Hire Services
               </Text>
               <Text style={{ color: isDark ? '#94a3b8' : '#475569' }} className="text-xs leading-5">
                 OgaDriver provides an on-demand marketplace connecting certified vetted drivers with hirers. Drivers are independent verified service contractors who have undergone National Identity Number (NIN) authentication, valid driver license verification, criminal background checks, and guarantor verification.
@@ -140,7 +140,7 @@ export default function TermsAndPrivacyScreen({ navigation }) {
                 3. Pricing, Fares & Prepaid Wallet
               </Text>
               <Text style={{ color: isDark ? '#94a3b8' : '#475569' }} className="text-xs leading-5">
-                Trip fares are calculated based on duration, distance, and selected service tier. For Chauffeur Hire, daily or monthly contract fees are locked upon mutual agreement. All wallet debits, card payments via Paystack, and bank transfer top-ups are non-refundable once the service has commenced.
+                Trip fares are calculated based on duration, distance, and selected service tier. For Driver Hire, daily or monthly contract fees are locked upon mutual agreement. All wallet debits, card payments via Paystack, and bank transfer top-ups are non-refundable once the service has commenced.
               </Text>
             </View>
 
@@ -174,7 +174,7 @@ export default function TermsAndPrivacyScreen({ navigation }) {
               }}
               className="p-4 rounded-2xl border mb-4"
             >
-              <Text className="text-emerald-600 font-bold text-xs uppercase tracking-wider mb-1">
+              <Text style={{ letterSpacing: 0.6 }} className="text-emerald-600 font-bold text-xs uppercase mb-1">
                 NDPR & Data Protection Compliance
               </Text>
               <Text style={{ color: isDark ? '#ffffff' : '#0f172a' }} className="text-xs leading-5">

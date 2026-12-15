@@ -1,6 +1,7 @@
 import React, { useEffect } from 'react';
 import { View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
+import { SafeAreaProvider } from 'react-native-safe-area-context';
 import AppNavigator from './src/navigation/AppNavigator';
 import notificationService from './src/services/notifications';
 import AppControlReceiver from './src/components/AppControlReceiver';
@@ -16,17 +17,19 @@ export default function App() {
   }, []);
 
   return (
-    <ErrorBoundary>
-      <View style={{ flex: 1 }}>
-        <StatusBar style="light" />
-        <CountryProvider>
-          <LanguageProvider>
-            <AppControlReceiver>
-              <AppNavigator />
-            </AppControlReceiver>
-          </LanguageProvider>
-        </CountryProvider>
-      </View>
-    </ErrorBoundary>
+    <SafeAreaProvider>
+      <ErrorBoundary>
+        <View style={{ flex: 1 }}>
+          <StatusBar style="light" />
+          <CountryProvider>
+            <LanguageProvider>
+              <AppControlReceiver>
+                <AppNavigator />
+              </AppControlReceiver>
+            </LanguageProvider>
+          </CountryProvider>
+        </View>
+      </ErrorBoundary>
+    </SafeAreaProvider>
   );
 }

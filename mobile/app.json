@@ -1,9 +1,9 @@
 {
   "expo": {
-    "name": "OgaDriver",
+    "name": "OgaDriver Hire & Ride",
     "slug": "ogadriver",
-    "scheme": "ogadriver",
-    "version": "0.1",
+    "scheme": "ogadriver-hirer",
+    "version": "1.0.3",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "automatic",
@@ -14,19 +14,18 @@
     },
     "ios": {
       "supportsTablet": true,
-      "bundleIdentifier": "com.ogadriver.app",
+      "bundleIdentifier": "com.ogadriver.hirer",
       "buildNumber": "1",
       "infoPlist": {
-        "NSLocationWhenInUseUsageDescription": "OgaDriver needs your location to match you with nearby jobs.",
-        "NSCameraUsageDescription": "OgaDriver needs camera access to scan your documents and verify your identity.",
-        "NSPhotoLibraryUsageDescription": "OgaDriver needs access to your photos to upload documents.",
-        "NSMicrophoneUsageDescription": "OgaDriver needs microphone access for voice features.",
-        "NSFaceIDUsageDescription": "OgaDriver uses Face ID to verify your identity before going online."
+        "NSLocationWhenInUseUsageDescription": "OgaDriver needs your location to set pickup points and match you with nearby verified drivers.",
+        "NSCameraUsageDescription": "Camera access is used for profile photo updates.",
+        "NSPhotoLibraryUsageDescription": "Photo library access is used to update your profile photo.",
+        "NSMicrophoneUsageDescription": "OgaDriver uses the microphone for the Oga Radio walkie-talkie so nearby partners can communicate about traffic, hazards and jobs."
       }
     },
     "android": {
-      "package": "com.ogadriver.app",
-      "versionCode": 1,
+      "package": "com.ogadriver.hirer",
+      "versionCode": 5,
       "config": {
         "googleMaps": {
           "apiKey": "AIzaSyBP9tHyIKJBMUaFqNjqadXzG9iYHqS9uY0"
@@ -35,55 +34,28 @@
       "permissions": [
         "ACCESS_FINE_LOCATION",
         "ACCESS_COARSE_LOCATION",
-        "ACCESS_BACKGROUND_LOCATION",
+        "POST_NOTIFICATIONS",
         "CAMERA",
-        "READ_EXTERNAL_STORAGE",
-        "WRITE_EXTERNAL_STORAGE",
-        "RECORD_AUDIO",
-        "RECEIVE_BOOT_COMPLETED",
-        "VIBRATE"
+        "VIBRATE",
+        "RECORD_AUDIO"
       ],
       "adaptiveIcon": {
         "backgroundColor": "#0f172a",
         "foregroundImage": "./assets/android-icon-foreground.png",
         "backgroundImage": "./assets/android-icon-background.png"
       },
-      "intentFilters": [
-        {
-          "action": "VIEW",
-          "autoVerify": true,
-          "data": [
-            {
-              "scheme": "https",
-              "host": "ogadriver.ng",
-              "pathPrefix": "/app"
-            }
-          ],
-          "category": [
-            "BROWSABLE",
-            "DEFAULT"
-          ]
-        }
-      ]
+      "softwareKeyboardLayoutMode": "resize"
     },
     "web": {
       "favicon": "./assets/favicon.png",
       "bundler": "metro"
     },
-    "plugins": [
-      "expo-secure-store",
-      "expo-location",
-      "expo-image-picker",
-      "expo-notifications",
-      "@react-native-community/datetimepicker",
-      "expo-font"
-    ],
+    "owner": "ebukaobidi1",
     "extra": {
       "apiUrl": "https://ogadriver.ng/api",
       "eas": {
         "projectId": "8c9121b7-0284-4299-821e-c6187b8c0163"
       }
-    },
-    "owner": "ebukaobidi1"
+    }
   }
 }

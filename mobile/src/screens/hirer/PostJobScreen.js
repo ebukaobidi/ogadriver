@@ -236,7 +236,7 @@ export default function PostJobScreen({ navigation, route }) {
           >
             <View className="flex-row items-center mb-3">
               <Ionicons name="briefcase-outline" size={16} color={isDark ? '#94a3b8' : '#475569'} />
-              <Text style={{ color: isDark ? '#94a3b8' : '#64748b' }} className="ml-2 text-xs font-normal uppercase tracking-wider">
+              <Text style={{ color: isDark ? '#94a3b8' : '#64748b' , letterSpacing: 0.6 }} className="ml-2 text-xs font-normal uppercase">
                 Vacancy Category
               </Text>
             </View>
@@ -289,7 +289,7 @@ export default function PostJobScreen({ navigation, route }) {
           >
             <View className="flex-row items-center mb-3">
               <Ionicons name="document-text-outline" size={16} color={isDark ? '#94a3b8' : '#475569'} />
-              <Text style={{ color: isDark ? '#94a3b8' : '#64748b' }} className="ml-2 text-xs font-normal uppercase tracking-wider">
+              <Text style={{ color: isDark ? '#94a3b8' : '#64748b' , letterSpacing: 0.6 }} className="ml-2 text-xs font-normal uppercase">
                 Role & Requirements
               </Text>
             </View>
@@ -305,7 +305,7 @@ export default function PostJobScreen({ navigation, route }) {
                   color: isDark ? '#ffffff' : '#0f172a',
                 }}
                 className="border rounded-xl px-3.5 py-2.5 text-xs font-normal"
-                placeholder="e.g. Executive Chauffeur for Family or 10T Haulage Driver"
+                placeholder="e.g. Executive Driver for Family or 10T Haulage Driver"
                 placeholderTextColor={isDark ? '#64748b' : '#94a3b8'}
                 value={formData.title}
                 onChangeText={(text) => setFormData({ ...formData, title: text })}
@@ -345,7 +345,7 @@ export default function PostJobScreen({ navigation, route }) {
             <View className="flex-row items-center justify-between mb-3">
               <View className="flex-row items-center">
                 <Ionicons name="car-outline" size={16} color={isDark ? '#94a3b8' : '#475569'} />
-                <Text style={{ color: isDark ? '#94a3b8' : '#64748b' }} className="ml-2 text-xs font-normal uppercase tracking-wider">
+                <Text style={{ color: isDark ? '#94a3b8' : '#64748b' , letterSpacing: 0.6 }} className="ml-2 text-xs font-normal uppercase">
                   Vehicle Expertise Needed
                 </Text>
               </View>
@@ -399,7 +399,7 @@ export default function PostJobScreen({ navigation, route }) {
           >
             <View className="flex-row items-center mb-3">
               <Ionicons name="navigate-outline" size={16} color={isDark ? '#94a3b8' : '#475569'} />
-              <Text style={{ color: isDark ? '#94a3b8' : '#64748b' }} className="ml-2 text-xs font-normal uppercase tracking-wider">
+              <Text style={{ color: isDark ? '#94a3b8' : '#64748b' , letterSpacing: 0.6 }} className="ml-2 text-xs font-normal uppercase">
                 Reporting / Base Location
               </Text>
             </View>
@@ -496,7 +496,7 @@ export default function PostJobScreen({ navigation, route }) {
           >
             <View className="flex-row items-center mb-3">
               <Ionicons name="cash-outline" size={16} color={isDark ? '#94a3b8' : '#475569'} />
-              <Text style={{ color: isDark ? '#94a3b8' : '#64748b' }} className="ml-2 text-xs font-normal uppercase tracking-wider">
+              <Text style={{ color: isDark ? '#94a3b8' : '#64748b' , letterSpacing: 0.6 }} className="ml-2 text-xs font-normal uppercase">
                 Salary / Budget Offer
               </Text>
             </View>
@@ -610,7 +610,7 @@ export default function PostJobScreen({ navigation, route }) {
             ) : (
               <>
                 <Ionicons name="paper-plane-outline" size={17} color="#ffffff" />
-                <Text className="ml-2 text-white text-xs font-normal uppercase tracking-wider">
+                <Text style={{ letterSpacing: 0.6 }} className="ml-2 text-white text-xs font-normal uppercase">
                   {prefillDriver ? `Send Direct Offer to ${prefillDriver.name}` : 'Broadcast Vacancy Now'}
                 </Text>
               </>

@@ -20,7 +20,8 @@ import {
   MapPin,
   Menu,
   ChevronLeft,
-  ChevronRight
+  ChevronRight,
+  Car
 } from 'lucide-react';
 
 function DriverList() {
@@ -30,6 +31,7 @@ function DriverList() {
   const [loadingMessage, setLoadingMessage] = useState('Loading Directory...');
   const [searchTerm, setSearchTerm] = useState('');
   const [filterStatus, setFilterStatus] = useState('all');
+  const [filterCategory, setFilterCategory] = useState('all');
   const [viewMode, setViewMode] = useState('card');
   const [currentPage, setCurrentPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
@@ -56,7 +58,7 @@ function DriverList() {
 
   useEffect(() => {
     loadDrivers();
-  }, [currentPage, filterStatus]);
+  }, [currentPage, filterStatus, filterCategory]);
   
   useEffect(() => {
     const delayDebounceFn = setTimeout(() => {
@@ -84,8 +86,8 @@ function DriverList() {
       setLoading(true);
       
       // Check cache first for initial load
-      if (currentPage === 1 && filterStatus === 'all' && !searchTerm) {
-        const cacheKey = 'admin_drivers_list_v2';
+      if (currentPage === 1 && filterStatus === 'all' && filterCategory === 'all' && !searchTerm) {
+        const cacheKey = 'admin_drivers_list_v3';
         const cachedData = localStorage.getItem(cacheKey);
         const cacheTime = localStorage.getItem(`${cacheKey}_time`);
         const isCacheValid = cacheTime && (Date.now() - parseInt(cacheTime)) < 60000; // 1 minute cache
@@ -103,7 +105,8 @@ function DriverList() {
         params: {
           page: currentPage,
           search: searchTerm,
-          status: filterStatus
+          status: filterStatus,
+          category: filterCategory
         }
       });
       
@@ -158,9 +161,19 @@ function DriverList() {
                 className="w-full pl-10 pr-4 py-2 bg-slate-950 border border-slate-800 rounded-xl text-white focus:outline-none focus:border-brandMint transition-colors"
               />
             </div>
-            <div className="flex items-center gap-4">
+            <div className="flex items-center gap-4 flex-wrap">
               <div className="flex items-center gap-2">
                 <Filter className="text-slate-500" size={20} />
+                <select
+                  value={filterCategory}
+                  onChange={(e) => setFilterCategory(e.target.value)}
+                  className="bg-slate-950 border border-slate-800 text-white rounded-xl px-4 py-2 focus:outline-none focus:border-brandMint"
+                  title="Filter by Operative Category"
+                >
+                  <option value="all">All Categories</option>
+                  <option value="with_car">🚗 Driver With Car (Owner)</option>
+                  <option value="no_car">👤 Driver Without Car (Chauffeur)</option>
+                </select>
                 <select
                   value={filterStatus}
                   onChange={(e) => setFilterStatus(e.target.value)}
@@ -184,9 +197,10 @@ function DriverList() {
             emptyMessage="No operatives found matching criteria."
             columns={[
               { label: 'Operative' },
+              { label: 'Category' },
               { label: 'Subscription' },
               { label: 'Clearance' },
-              { label: 'Guarantors' },
+              { label: 'Placement/Guarantors' },
               { label: 'Contracts' },
               { label: 'Status' },
               { label: 'Actions', className: 'text-right' }
@@ -206,7 +220,25 @@ function DriverList() {
                   )}
                 </div>
                 <h3 className="font-bold text-white text-lg group-hover:text-brandMint transition-colors">{driver.name}</h3>
-                <p className="text-xs text-slate-500 font-mono mb-4">{driver.email}</p>
+                <p className="text-xs text-slate-500 font-mono mb-2">{driver.email}</p>
+
+                {/* Driver Category Pill */}
+                <div className="mb-3">
+                  {driver.has_vehicle || driver.driver_category === 'with_car' ? (
+                    <span className="text-[10px] font-mono px-2.5 py-1 rounded-full bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 inline-flex items-center gap-1 font-bold">
+                      <Car size={11} /> Driver With Car (Owner)
+                    </span>
+                  ) : (
+                    <span className="text-[10px] font-mono px-2.5 py-1 rounded-full bg-sky-500/15 text-sky-400 border border-sky-500/30 inline-flex items-center gap-1 font-bold">
+                      <User size={11} /> Chauffeur (Placement)
+                    </span>
+                  )}
+                  {driver.vehicle && (
+                    <p className="text-[11px] text-slate-400 font-mono mt-1">
+                      {driver.vehicle.make} {driver.vehicle.model} • <span className="text-brandMint">{driver.vehicle.plate_number || 'NO PLATE'}</span>
+                    </p>
+                  )}
+                </div>
                 
                 <div className="flex flex-wrap justify-center gap-2 mb-4">
                   <span className={`text-[10px] font-mono px-2 py-1 rounded uppercase font-bold tracking-widest ${
@@ -262,8 +294,24 @@ function DriverList() {
                 </div>
                 
                 <div className="flex-1 text-center sm:text-left">
-                  <h3 className="font-bold text-white text-lg group-hover:text-brandMint transition-colors">{driver.name}</h3>
+                  <div className="flex items-center gap-2 justify-center sm:justify-start">
+                    <h3 className="font-bold text-white text-lg group-hover:text-brandMint transition-colors">{driver.name}</h3>
+                    {driver.has_vehicle || driver.driver_category === 'with_car' ? (
+                      <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 flex items-center gap-1 font-bold">
+                        <Car size={10} /> With Car
+                      </span>
+                    ) : (
+                      <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-sky-500/15 text-sky-400 border border-sky-500/30 flex items-center gap-1 font-bold">
+                        <User size={10} /> Placement (No Car)
+                      </span>
+                    )}
+                  </div>
                   <p className="text-sm text-slate-400">{driver.email}</p>
+                  {driver.vehicle && (
+                    <p className="text-xs text-slate-500 font-mono mt-0.5">
+                      {driver.vehicle.make} {driver.vehicle.model} • {driver.vehicle.plate_number || 'No Plate'}
+                    </p>
+                  )}
                 </div>
                 
                 <div className="flex flex-wrap items-center justify-center sm:justify-start gap-4 flex-1">
@@ -279,22 +327,17 @@ function DriverList() {
                     </span>
                   </div>
                   <div className="flex flex-col">
+                    <span className="text-[10px] text-slate-500 font-bold uppercase tracking-wider">Placement</span>
+                    <span className="text-xs font-mono font-bold mt-1 text-slate-300">
+                      {driver.has_vehicle ? 'N/A (Owner)' : driver.guarantorStatus}
+                    </span>
+                  </div>
+                  <div className="flex flex-col">
                     <span className="text-[10px] text-slate-500 font-bold uppercase tracking-wider">Subscription</span>
                     <span className={`text-xs font-mono font-bold mt-1 ${
                       driver.subscription?.status === 'active' ? 'text-blue-400' : 'text-slate-400'
                     }`}>
                       {(driver.subscription?.plan || driver.subscription_tier || 'None').toUpperCase()}
-                    </span>
-                  </div>
-                  <div className="flex flex-col">
-                    <span className="text-[10px] text-slate-500 font-bold uppercase tracking-wider">Clearance</span>
-                    <span className={`text-xs font-mono font-bold mt-1 ${
-                      driver.clearanceLevel === 'Elite' ? 'text-purple-400' :
-                      driver.clearanceLevel === 'Premium' ? 'text-blue-400' :
-                      driver.clearanceLevel === 'Revoked' ? 'text-red-500' :
-                      'text-slate-300'
-                    }`}>
-                      {driver.clearanceLevel.toUpperCase()}
                     </span>
                   </div>
                   <div className="flex flex-col">
@@ -329,6 +372,24 @@ function DriverList() {
                   </div>
                 </td>
                 <td className="p-4">
+                  {driver.has_vehicle || driver.driver_category === 'with_car' ? (
+                    <div>
+                      <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 inline-flex items-center gap-1 font-bold">
+                        <Car size={10} /> With Car
+                      </span>
+                      {driver.vehicle && (
+                        <p className="text-[10px] text-slate-400 font-mono mt-0.5">
+                          {driver.vehicle.make} {driver.vehicle.model} • {driver.vehicle.plate_number || 'N/A'}
+                        </p>
+                      )}
+                    </div>
+                  ) : (
+                    <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-sky-500/15 text-sky-400 border border-sky-500/30 inline-flex items-center gap-1 font-bold">
+                      <User size={10} /> Placement (No Car)
+                    </span>
+                  )}
+                </td>
+                <td className="p-4">
                   <div className="flex flex-col gap-1">
                     <span className={`text-[10px] font-mono px-2 py-1 rounded uppercase font-bold tracking-widest w-fit ${
                       driver.subscription?.status === 'active'
@@ -356,8 +417,8 @@ function DriverList() {
                 </td>
                 <td className="p-4">
                   <div className="flex items-center gap-2">
-                     <ShieldCheck size={14} className={driver.guarantorStatus === 'Verified' ? 'text-brandMint' : driver.guarantorStatus === 'Fraudulent' ? 'text-red-500' : 'text-amber-500'} />
-                     <span className="text-sm font-mono text-slate-400">{driver.guarantorStatus}</span>
+                     <ShieldCheck size={14} className={driver.guarantorStatus?.includes('Verified') ? 'text-brandMint' : 'text-slate-400'} />
+                     <span className="text-xs font-mono text-slate-400">{driver.guarantorStatus}</span>
                   </div>
                 </td>
                 <td className="p-4">
