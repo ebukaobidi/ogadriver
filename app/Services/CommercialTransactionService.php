@@ -944,6 +944,10 @@ class CommercialTransactionService
         }
         $maxKobo = Money::toKobo($original->amount);
         $authorization = DB::transaction(function () use ($original, $owner, $actor, $eventType, $eventReference, $policy, $maxKobo) {
+            $lockedOriginal = Transaction::where('id', $original->id)->lockForUpdate()->first();
+            if (!$lockedOriginal) {
+                return null;
+            }
             $existing = DB::table('refund_authorizations')
                 ->where('original_transaction_id', $original->id)
                 ->where('event_reference', $eventReference)
@@ -1004,6 +1008,26 @@ class CommercialTransactionService
         if ($amountKobo <= 0) {
             return ['success' => false, 'status' => 422, 'error_code' => 'INVALID_AMOUNT'];
         }
+        $authorizationId = (int) ($refundEvent['authorization_id'] ?? 0);
+        if (!$refundEvent || $authorizationId <= 0) {
+            return [
+                'success' => false,
+                'status' => 403,
+                'error_code' => 'REFUND_AUTHORIZATION_REQUIRED',
+                'message' => 'A persisted approved refund authorization is required.',
+            ];
+        }
+        $authorization = DB::table('refund_authorizations')->where('id', $authorizationId)->lockForUpdate()->first();
+        if (!$authorization
+            || $authorization->status !== 'approved'
+            || $authorization->revoked_at !== null) {
+            return [
+                'success' => false,
+                'status' => 403,
+                'error_code' => 'REFUND_AUTHORIZATION_INVALID',
+                'message' => 'The refund authorization is missing, revoked or exhausted.',
+            ];
+        }
 
         $fingerprint = hash('sha256', json_encode([
             'user_id' => $user->id,
@@ -1024,11 +1048,20 @@ class CommercialTransactionService
             return $decoded;
         }
 
-        return DB::transaction(function () use ($user, $originalReference, $amountKobo, $idempotencyKey, $fingerprint, $refundEvent) {
+        return DB::transaction(function () use ($user, $originalReference, $amountKobo, $idempotencyKey, $fingerprint, $refundEvent, $authorizationId) {
             $wallet = Wallet::where('user_id', $user->id)->lockForUpdate()->firstOrFail();
             $orig = Transaction::where('reference', $originalReference)->where('wallet_id', $wallet->id)->lockForUpdate()->first();
             if (!$orig) {
                 return ['success' => false, 'status' => 404, 'error_code' => 'ORIGINAL_TRANSACTION_NOT_FOUND'];
+            }
+            if ((int) $authorizationId > 0) {
+                $authorization = DB::table('refund_authorizations')->where('id', $authorizationId)->lockForUpdate()->first();
+                if (!$authorization || (int) $authorization->original_transaction_id !== (int) $orig->id) {
+                    return ['success' => false, 'status' => 409, 'error_code' => 'REFUND_AUTHORIZATION_MISMATCH'];
+                }
+                if ((int) $authorization->beneficiary_wallet_id !== (int) $wallet->id) {
+                    return ['success' => false, 'status' => 403, 'error_code' => 'REFUND_BENEFICIARY_MISMATCH'];
+                }
             }
             if ($orig->type !== 'debit') {
                 return ['success' => false, 'status' => 422, 'error_code' => 'REFUND_INVALID_TRANSACTION_TYPE'];

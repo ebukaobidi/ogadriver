@@ -45,6 +45,7 @@
     "update": "^0.7.4"
   },
   "scripts": {
+    "test:acceptance": "node tests/mobileAcceptance.cjs",
     "start": "expo start",
     "start:driver": "EXPO_CONFIG=app.driver.json EXPO_PUBLIC_APP_VARIANT=driver expo start",
     "start:hirer": "EXPO_CONFIG=app.hirer.json EXPO_PUBLIC_APP_VARIANT=hirer expo start",

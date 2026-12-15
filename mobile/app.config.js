@@ -37,6 +37,10 @@ export default ({ config }) => {
   if (mapsApiKey && baseConfig.android?.config?.googleMaps) {
     baseConfig.android.config.googleMaps.apiKey = mapsApiKey;
   }
+  baseConfig.extra = {
+    ...(baseConfig.extra || {}),
+    apiUrl: process.env.EXPO_PUBLIC_API_URL || null,
+  };
 
   return baseConfig;
 };

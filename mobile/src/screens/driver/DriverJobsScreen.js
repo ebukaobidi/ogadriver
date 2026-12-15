@@ -12,7 +12,7 @@ import {
   Platform,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { jobService, bookingService, authService, extractArray } from '../../api/api';
+import { api, jobService, bookingService, authService, extractArray } from '../../api/api';
 import { Ionicons } from '@expo/vector-icons';
 import * as Location from 'expo-location';
 import { useTheme } from '../../context/ThemeContext';
@@ -36,14 +36,26 @@ export default function DriverJobsScreen({ navigation }) {
   const [paymentError, setPaymentError] = useState(null);
   const [pendingActionContext, setPendingActionContext] = useState(null);
 
+  const createIdempotencyKey = () => {
+    const random = global.crypto?.randomUUID ? global.crypto.randomUUID() : `${Date.now()}_${Math.random().toString(36).slice(2)}`;
+    return `MOBILE_${random}`;
+  };
+
   const executeCommercialAction = async (ctx) => {
     if (!ctx) return;
     if (ctx.activity === 'open_job_application' && ctx.jobId) {
-      await jobService.apply(ctx.jobId, ctx.payload || {});
+      await jobService.apply(ctx.jobId, {
+        ...(ctx.payload || {}),
+        quote_id: ctx.quoteId,
+        idempotency_key: ctx.idempotencyKey,
+      });
       Alert.alert('Application Submitted', 'Your professional job application has been submitted.');
       loadData();
     } else if (ctx.activity === 'direct_contract_acceptance' && ctx.contractId) {
-      await bookingService.acceptProposal(ctx.contractId);
+      await bookingService.acceptProposal(ctx.contractId, {
+        quote_id: ctx.quoteId,
+        idempotency_key: ctx.idempotencyKey,
+      });
       Alert.alert('Accepted', 'Hire contract accepted and moved to Active Contracts.');
       loadData();
     } else {
@@ -52,7 +64,13 @@ export default function DriverJobsScreen({ navigation }) {
   };
 
   const openContextualPayment = async (activity, label, contextPayload) => {
-    const ctx = { activity, ...contextPayload, returnScreen: 'DriverJobs' };
+    const ctx = {
+      activity,
+      ...contextPayload,
+      returnScreen: 'DriverJobs',
+      originScreen: 'DriverJobs',
+      idempotencyKey: createIdempotencyKey(),
+    };
     setPaymentActivityLabel(label);
     setPendingActionContext(ctx);
     setPaymentError(null);
@@ -61,9 +79,16 @@ export default function DriverJobsScreen({ navigation }) {
     setPaymentSheetVisible(true);
     try {
       const oppId = contextPayload?.jobId || contextPayload?.contractId || null;
-      const data = await getDriverEligibility(activity, oppId);
-      const quote = data?.commercial_quote || data?.quote || null;
+      const quoteRes = await api.post('/commercial/quotes', {
+        activity,
+        opportunity_id: oppId,
+      });
+      const quote = quoteRes?.data || null;
       const validation = validateCommercialQuote(quote);
+      if (quote?.quote_id) {
+        ctx.quoteId = quote.quote_id;
+        setPendingActionContext({ ...ctx });
+      }
 
       if (validation.reason === 'NO_CHARGE_REQUIRED') {
         // Eligible free action (fee gate disabled or zero charge): continue directly

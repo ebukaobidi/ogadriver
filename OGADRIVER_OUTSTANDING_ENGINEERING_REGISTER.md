@@ -11,6 +11,13 @@ Baseline: `6df7faa133930634f32a8343184dc66557e16162` on `feature/awesome‑thing
 
 ## F04 work still required
 
+### Phase 06.2B current status
+- Mobile API environment requires explicit configuration.
+- Subscription and job/direct commercial journeys use server quotes and idempotency.
+- Android runtime remains blocked with no attached device/emulator.
+- Independent MariaDB Ride/Hire cross-service worker concurrency remains open.
+- Mobile end-to-end 40-scenario runtime evidence remains partial.
+
 ### F04-C verified/current status
 - Subscription listing is NGN and savings are calculated from active plan kobo prices.
 - Read-only reconciliation command is implemented as `app:reconcile-financial-history`.

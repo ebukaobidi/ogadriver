@@ -6,6 +6,7 @@ import { WebView } from 'react-native-webview';
 import { useTheme } from '../../context/ThemeContext';
 import HeaderBar from '../../components/HeaderBar';
 import { authService, walletService, api } from '../../api/api';
+import { savePendingCommercialAction } from '../../services/eligibilityService';
 
 export default function DriverSubscriptionScreen({ navigation }) {
   const { isDark } = useTheme();
@@ -237,9 +238,25 @@ export default function DriverSubscriptionScreen({ navigation }) {
   const executeSubscription = async (plan, paymentMethod) => {
     setLoading(true);
     try {
+      const quoteRes = await api.post('/commercial/quotes', {
+        activity: 'ride_subscription_purchase',
+        plan_id: plan.server_id || plan.id,
+      });
+      const quote = quoteRes?.data;
+      if (!quote?.quote_id) throw new Error('Unable to issue an authoritative subscription quote.');
+      if (!quote.eligible) throw new Error(quote.message || 'Ride subscription is not currently eligible.');
+      if ((quote.effective_charge_kobo || 0) > (quote.wallet_balance_kobo || 0)) {
+        const err = new Error('Insufficient wallet balance.');
+        err.response = { data: { insufficient_balance: true, credit_wallet: true } };
+        throw err;
+      }
+      const key = `MOBILE_SUB_${Date.now()}_${Math.random().toString(36).slice(2)}`;
       const res = await api.post('/subscription/subscribe', {
         plan_id: plan.server_id || plan.id,
-        payment_method: paymentMethod
+        quote_id: quote.quote_id,
+        payment_method: 'wallet',
+      }, {
+        headers: { 'Idempotency-Key': key },
       });
 
       setLoading(false);
@@ -275,10 +292,9 @@ export default function DriverSubscriptionScreen({ navigation }) {
       if (errData?.insufficient_balance || errData?.credit_wallet) {
         Alert.alert(
           'Insufficient Wallet Balance',
-          `Your wallet balance is ₦${userWallet.toLocaleString()}. Pay with Card/Bank or top up your wallet.`,
+          `Your wallet balance is ₦${userWallet.toLocaleString()}.`,
           [
             { text: 'Cancel', style: 'cancel' },
-            { text: 'Pay with Paystack', onPress: () => executeSubscription(plan, 'card') },
             { text: 'Open Wallet', onPress: () => navigation.navigate('DriverWallet', { initialTab: 'credit' }) }
           ]
         );
@@ -289,19 +305,15 @@ export default function DriverSubscriptionScreen({ navigation }) {
   };
 
   const handleSubscribe = (plan) => {
-    const canUseWallet = userWallet >= plan.price;
     Alert.alert(
       'Activate Partner Pass',
-      `${plan.name} (${plan.durationDays} Days) — ₦${plan.price.toLocaleString()}\nWallet Balance: ₦${userWallet.toLocaleString()}`,
+      `${plan.name} (${plan.durationDays} Days)\nServer-quoted NGN amount will be shown before confirmation.`,
       [
         { text: 'Cancel', style: 'cancel' },
-        ...(canUseWallet
-          ? [{ text: 'Pay from Wallet', onPress: () => executeSubscription(plan, 'wallet') }]
-          : []),
         {
-          text: 'Pay via Paystack (Card/Bank)',
-          onPress: () => executeSubscription(plan, 'card')
-        }
+          text: 'Review & Confirm',
+          onPress: () => executeSubscription(plan, 'wallet')
+        },
       ]
     );
   };

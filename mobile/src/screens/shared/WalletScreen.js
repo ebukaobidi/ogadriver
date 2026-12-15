@@ -26,7 +26,7 @@ import { useTheme } from '../../context/ThemeContext';
 import { useCountry } from '../../context/CountryContext';
 import { WebView } from 'react-native-webview';
 
-const PRESET_AMOUNTS = [2000, 5000, 10000, 20000, 50000];
+const PRESET_AMOUNTS = [5000, 10000, 20000, 50000];
 
 export default function WalletScreen({ navigation, route }) {
   const insets = useSafeAreaInsets();
@@ -181,8 +181,8 @@ export default function WalletScreen({ navigation, route }) {
   // Paystack Checkout Initialization
   const handleInitiateTopup = async (amtValue) => {
     const amt = parseFloat(amtValue || customAmount);
-    if (!amt || amt < 500) {
-      Alert.alert('Invalid Amount', 'Minimum wallet top-up is ₦500.');
+    if (!amt || amt < 5000) {
+      Alert.alert('Invalid Amount', 'Minimum initiated wallet top-up is ₦5,000.');
       return;
     }
 

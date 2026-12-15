@@ -55,30 +55,19 @@ const Storage = {
 // Intelligent baseURL resolution for web/localhost vs production
 
 const resolveBaseUrl = () => {
-
   if (process.env.EXPO_PUBLIC_API_URL) {
-
     return process.env.EXPO_PUBLIC_API_URL;
-
   }
-
-  if (Platform.OS === 'web' && typeof window !== 'undefined' && window.location) {
-
-    if (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1') {
-
-      return 'http://localhost/ogadriver.ng/public/api';
-
-    }
-
-  }
-
-  return 'https://ogadriver.ng/api';
-
+  throw new Error('EXPO_PUBLIC_API_URL is required. Configure local, staging, or production explicitly.');
 };
 
 
 
 const baseURL = resolveBaseUrl();
+export const apiEnvironment = {
+  baseURL,
+  explicit: Boolean(process.env.EXPO_PUBLIC_API_URL),
+};
 
 
 
@@ -729,9 +718,7 @@ export const walletService = {
 
 
   topUp: async (amount) => {
-
-    const res = await api.post('/wallet/topup', { amount });
-
+    const res = await api.post('/wallet/deposit', { amount });
     return res.data;
 
   },
@@ -829,6 +816,10 @@ export const jobService = {
     return res.data;
 
   },
+  apply: async (jobId, data) => {
+    const res = await api.post(`/jobs/${jobId}/apply`, data);
+    return res.data;
+  },
 
 
 
@@ -890,9 +881,9 @@ export const corporateFleetService = {
 
 export const bookingService = {
 
-  acceptProposal: async (bookingId) => {
+  acceptProposal: async (bookingId, data = {}) => {
 
-    const res = await api.post(`/bookings/${bookingId}/accept`);
+    const res = await api.post(`/bookings/${bookingId}/accept`, data);
 
     return res.data;
 

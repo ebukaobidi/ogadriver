@@ -9,7 +9,7 @@
 export const KEY_PREFIX = 'ogadriver_pending_commercial_action_';
 export const ACTIVE_ACCOUNT_KEY = 'ogadriver_pending_commercial_active_account';
 export const CONTEXT_TTL_MS = 30 * 60 * 1000; // 30 minutes
-export const ALLOWED_RETURN_SCREENS = ['DriverJobs', 'NaijaDriverHome', 'Earnings', 'DriverProfile'];
+export const ALLOWED_RETURN_SCREENS = ['DriverJobs', 'NaijaDriverHome', 'Earnings', 'DriverProfile', 'DriverSubscription', 'DriverWallet'];
 
 export function createPendingActionStore(storage) {
   async function save(context, accountId) {
@@ -27,7 +27,10 @@ export function createPendingActionStore(storage) {
 
     const payload = {
       accountId: safeAccountId,
+      continuationId: context.continuationId || `PEND_${Date.now()}_${safeAccountId}`,
       activity: String(context.activity),
+      originScreen: context.originScreen || context.returnScreen || null,
+      createdAt: Date.now(),
       jobId: context.jobId ? String(context.jobId) : null,
       contractId: context.contractId ? String(context.contractId) : null,
       planId: context.planId ? String(context.planId) : null,

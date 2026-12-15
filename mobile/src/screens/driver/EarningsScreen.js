@@ -232,21 +232,18 @@ export default function EarningsScreen({ navigation }) {
         // Automatically persist to backend & local storage
         const newBankObj = {
           id: `acc_${Date.now()}`,
+          payoutDestinationId: res?.data?.data?.payout_destination_id || null,
           bankName: targetBank.name,
           bankCode: targetBank.code,
-          accountNumber: cleanNum,
+          accountNumber: res?.data?.data?.account_number_last4
+            ? `••••${res.data.data.account_number_last4}`
+            : '',
           accountName: resolvedName,
           country: globalCountry?.id || 'nigeria',
           isDefault: true,
         };
         setLinkedBank(newBankObj);
         await Storage.setItemAsync('driver_saved_bank_accounts', JSON.stringify([newBankObj]));
-        await api.post('/drivers/payout/save-bank', {
-          bank_code: targetBank.code,
-          bank_name: targetBank.name,
-          account_number: cleanNum,
-          account_name: resolvedName,
-        }).catch(() => null);
       } else {
         setAccountName('');
         setResolveError('Could not verify account number with selected bank.');
@@ -284,21 +281,49 @@ export default function EarningsScreen({ navigation }) {
 
     try {
       setSavingBank(true);
-      await api.post('/drivers/payout/save-bank', {
-        bank_code: selectedBank.code,
-        bank_name: selectedBank.name,
-        account_number: accountNumber,
-        account_name: accountName,
-      });
-
       const savedObj = {
         id: `acc_${Date.now()}`,
+        payoutDestinationId: linkedBank?.payoutDestinationId || null,
         bankName: selectedBank.name,
         bankCode: selectedBank.code,
         accountNumber,
         accountName,
         country: globalCountry?.id || 'nigeria',
         isDefault: true,
+      };
+
+      const handleCashout = async () => {
+        if (!linkedBank?.payoutDestinationId) {
+          Alert.alert('Verified Bank Required', 'Resolve a bank account with the provider before requesting a payout.');
+          return;
+        }
+        const amount = Number(withdrawAmount);
+        if (!Number.isFinite(amount) || amount < 1000) {
+          Alert.alert('Invalid Amount', 'Minimum payout is ₦1,000.');
+          return;
+        }
+        const idempotencyKey = `MOBILE_PAYOUT_${Date.now()}_${Math.random().toString(36).slice(2)}`;
+        try {
+          setWithdrawing(true);
+          const res = await api.post('/drivers/payout/request', {
+            amount,
+            payout_destination_id: linkedBank.payoutDestinationId,
+          }, {
+            headers: { 'Idempotency-Key': idempotencyKey },
+          });
+          setShowCashoutModal(false);
+          Alert.alert(
+            'Payout Pending',
+            res?.data?.payout_status === 'pending_reconciliation'
+              ? 'Funds are reserved pending provider reconciliation.'
+              : 'Payout request has been recorded.'
+          );
+          await fetchEarningsAndBank();
+        } catch (err) {
+          Alert.alert('Payout Rejected', err.response?.data?.message || err.response?.data?.error_code || 'Unable to reserve payout.');
+        } finally {
+          setWithdrawing(false);
+        }
       };
       setLinkedBank(savedObj);
       await Storage.setItemAsync('driver_saved_bank_accounts', JSON.stringify([savedObj]));

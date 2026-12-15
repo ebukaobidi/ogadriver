@@ -52,13 +52,26 @@ class ReconcileFinancialHistory extends Command
                     'restricted_kobo' => $restricted,
                 ];
             }
-            if ($available + $reserved + $restricted > $total) {
+            if ($available + $restricted > $total) {
                 $report['reserved_restricted_discrepancies'][] = [
                     'wallet_id' => $wallet->id,
                     'total_kobo' => $total,
                     'available_kobo' => $available,
                     'reserved_kobo' => $reserved,
                     'restricted_kobo' => $restricted,
+                ];
+            }
+            $pendingReserved = Transaction::where('wallet_id', $wallet->id)
+                ->where('category', 'withdrawal')
+                ->where('status', 'pending')
+                ->get()
+                ->sum(fn (Transaction $tx) => Money::toKobo($tx->amount));
+            if ($reserved !== (int) $pendingReserved) {
+                $report['reserved_restricted_discrepancies'][] = [
+                    'wallet_id' => $wallet->id,
+                    'issue' => 'reserved_balance_mismatch_pending_payouts',
+                    'reserved_kobo' => $reserved,
+                    'pending_payout_kobo' => (int) $pendingReserved,
                 ];
             }
         }
