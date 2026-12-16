@@ -21,6 +21,7 @@ import { validateCommercialQuote } from '../../utils/commercialHelpers';
 import {
   getDriverEligibility,
   savePendingCommercialAction,
+  getPendingCommercialAction,
   clearPendingCommercialAction,
 } from '../../services/eligibilityService';
 
@@ -178,6 +179,13 @@ export default function DriverJobsScreen({ navigation }) {
         setDriverCity(uCity);
         setDriverState(uState);
         setServiceArea(`${uCity}, ${uState}`);
+        const accountId = userRes.id || userRes.user?.id || null;
+        if (accountId) {
+          const pending = await getPendingCommercialAction(accountId);
+          if (pending) {
+            setPendingActionContext(pending);
+          }
+        }
       }
 
       if (activeMainTab === 'market') {

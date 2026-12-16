@@ -157,6 +157,11 @@ export default function AppNavigator() {
   const handleLogout = async () => {
     await Storage.deleteItemAsync('auth_token');
     await Storage.deleteItemAsync('user');
+    const activeAccountId = await Storage.getItemAsync('ogadriver_pending_commercial_active_account');
+    if (activeAccountId) {
+      await Storage.deleteItemAsync(`ogadriver_pending_commercial_action_${activeAccountId}`);
+      await Storage.deleteItemAsync('ogadriver_pending_commercial_active_account');
+    }
     setIsAuthenticated(false);
     setUserRole(null);
   };

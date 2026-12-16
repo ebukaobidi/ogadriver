@@ -11,6 +11,13 @@ Baseline: `6df7faa133930634f32a8343184dc66557e16162` on `feature/awesome‑thing
 
 ## F04 work still required
 
+### Phase 06.2C runtime status
+- Website and PWA browser runtime: verified.
+- Partner/Hirer Android runtime: blocked; emulator booted but disconnected before package installation.
+- Android native build: blocked by Maven Central DNS/timeout.
+- APK distribution: plan recorded; no APK replaced or published.
+- Independent cross-service Ride/Hire concurrency: unresolved in the MariaDB harness.
+
 ### Phase 06.2B current status
 - Mobile API environment requires explicit configuration.
 - Subscription and job/direct commercial journeys use server quotes and idempotency.
