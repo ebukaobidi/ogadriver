@@ -13,6 +13,7 @@ const earnings = read('src/screens/driver/EarningsScreen.js');
 const pending = read('src/utils/pendingActionStore.js');
 const partnerNav = read('src/navigation/DriverNavigator.js');
 const hirerNav = read('src/navigation/HirerNavigator.js');
+const viteConfig = read('../backend/frontend/vite.config.js');
 
 assert.match(api, /EXPO_PUBLIC_API_URL is required/, 'Mobile API must require an explicit environment');
 assert.doesNotMatch(api, /https:\/\/ogadriver\.ng\/api/, 'No silent production API fallback');
@@ -30,6 +31,10 @@ assert.match(pending, /continuationId/, 'Pending action has an isolated continua
 assert.match(pending, /ogadriver_pending_commercial_action_/, 'Pending action is account-scoped');
 assert.match(partnerNav, /Home.*Jobs.*Earnings.*Profile/s, 'Partner navigation retains four main tabs');
 assert.match(hirerNav, /Ride.*Hire.*Account/s, 'Hirer navigation retains three main tabs');
+assert.match(jobs, /refreshAuthoritativeQuote/, 'Restored actions refresh an authoritative quote');
+assert.match(jobs, /requireConfirmation/, 'Restored actions require explicit confirmation');
+assert.match(viteConfig, /NetworkOnly/, 'Sensitive API routes remain NetworkOnly');
+assert.doesNotMatch(viteConfig, /\^https\?:\/\/\.\*\/\.\*\(\?:\\\.html\|\/\)/, 'No broad HTTP navigation cache rule');
 
 const helperSource = read('src/utils/commercialHelpers.js')
   .replace(/export const/g, 'const')

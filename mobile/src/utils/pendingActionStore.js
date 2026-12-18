@@ -34,6 +34,9 @@ export function createPendingActionStore(storage) {
       jobId: context.jobId ? String(context.jobId) : null,
       contractId: context.contractId ? String(context.contractId) : null,
       planId: context.planId ? String(context.planId) : null,
+      quoteId: context.quoteId ? String(context.quoteId) : null,
+      idempotencyKey: context.idempotencyKey ? String(context.idempotencyKey) : null,
+      payload: context.payload && typeof context.payload === 'object' ? context.payload : null,
       returnScreen,
       expiresAt: Date.now() + CONTEXT_TTL_MS,
     };

@@ -1667,7 +1667,20 @@ class CommercialTransactionService
 
                 // 7 & 5. Revalidate existing active Ride entitlements & lock/validate commercial quote
                 $now = now();
-                $existingActiveSub = $this->eligibilityService->getActiveRideSubscription($freshUser, $now);
+                // Current read under the driver lock. A consistent snapshot can miss a
+                // subscription committed by a worker that this transaction waited on.
+                $existingActiveSub = null;
+                $lockedSubscriptions = Subscription::where('user_id', $freshUser->id)
+                    ->orderByDesc('ends_at')
+                    ->orderByDesc('id')
+                    ->lockForUpdate()
+                    ->get();
+                foreach ($lockedSubscriptions as $lockedSubscription) {
+                    if ($this->eligibilityService->isValidRideEntitlement($lockedSubscription, $now)) {
+                        $existingActiveSub = $lockedSubscription;
+                        break;
+                    }
+                }
                 $isDaily = ($freshPlanInfo['canonical_type'] === 'ride_daily');
                 $alreadyActiveDaily = ($existingActiveSub !== null && $isDaily);
                 $expectedChargeKobo = $alreadyActiveDaily ? 0 : $freshPlanInfo['price_kobo'];

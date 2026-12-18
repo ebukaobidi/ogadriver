@@ -25,7 +25,7 @@ import {
   clearPendingCommercialAction,
 } from '../../services/eligibilityService';
 
-export default function DriverJobsScreen({ navigation }) {
+export default function DriverJobsScreen({ navigation, route }) {
   const { isDark } = useTheme();
   const [activeMainTab, setActiveMainTab] = useState('market'); // 'market' | 'offers' | 'contracts'
   const [categoryFilter, setCategoryFilter] = useState('all'); // 'all' | 'driver_only' | 'with_car' | 'short_term' | 'full_time'
@@ -64,13 +64,13 @@ export default function DriverJobsScreen({ navigation }) {
     }
   };
 
-  const openContextualPayment = async (activity, label, contextPayload) => {
+  const openContextualPayment = async (activity, label, contextPayload, options = {}) => {
     const ctx = {
       activity,
       ...contextPayload,
       returnScreen: 'DriverJobs',
       originScreen: 'DriverJobs',
-      idempotencyKey: createIdempotencyKey(),
+      idempotencyKey: contextPayload?.idempotencyKey || createIdempotencyKey(),
     };
     setPaymentActivityLabel(label);
     setPendingActionContext(ctx);
@@ -92,10 +92,15 @@ export default function DriverJobsScreen({ navigation }) {
       }
 
       if (validation.reason === 'NO_CHARGE_REQUIRED') {
-        // Eligible free action (fee gate disabled or zero charge): continue directly
-        setPaymentSheetVisible(false);
-        await executeCommercialAction(ctx);
-        setPendingActionContext(null);
+        if (options.requireConfirmation === true) {
+          setPaymentQuote(quote);
+          setPaymentActivityLabel(label);
+          setPendingActionContext({ ...ctx });
+        } else {
+          setPaymentSheetVisible(false);
+          await executeCommercialAction(ctx);
+          setPendingActionContext(null);
+        }
         return;
       }
 
@@ -183,7 +188,20 @@ export default function DriverJobsScreen({ navigation }) {
         if (accountId) {
           const pending = await getPendingCommercialAction(accountId);
           if (pending) {
-            setPendingActionContext(pending);
+            const activityLabel = pending.activity === 'direct_contract_acceptance'
+              ? 'accepting this direct contract'
+              : 'applying for this job';
+            await openContextualPayment(
+              pending.activity,
+              activityLabel,
+              {
+                jobId: pending.jobId,
+                contractId: pending.contractId,
+                payload: pending.payload,
+                returnScreen: pending.returnScreen,
+              },
+              { requireConfirmation: true }
+            );
           }
         }
       }
@@ -257,6 +275,31 @@ export default function DriverJobsScreen({ navigation }) {
   useEffect(() => {
     loadData();
   }, [activeMainTab]);
+
+  useEffect(() => {
+    const pending = route?.params?.pendingCommercialAction;
+    if (!pending || route?.params?.refreshAuthoritativeQuote !== true) return;
+    const restore = async () => {
+      const currentUser = await authService.getCurrentUser().catch(() => null);
+      const accountId = currentUser?.id || currentUser?.user?.id || null;
+      if (!accountId || String(pending.accountId) !== String(accountId)) return;
+      const activityLabel = pending.activity === 'direct_contract_acceptance'
+        ? 'accepting this direct contract'
+        : 'applying for this job';
+      await openContextualPayment(
+        pending.activity,
+        activityLabel,
+        {
+          jobId: pending.jobId,
+          contractId: pending.contractId,
+          payload: pending.payload,
+          returnScreen: pending.returnScreen,
+        },
+        { requireConfirmation: true }
+      );
+    };
+    restore();
+  }, [route?.params?.pendingCommercialAction, route?.params?.refreshAuthoritativeQuote]);
 
   const onRefresh = () => {
     setRefreshing(true);

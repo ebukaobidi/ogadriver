@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { View, Text, TouchableOpacity, ScrollView, Alert, ActivityIndicator, Modal, Platform, Linking } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
@@ -18,6 +18,7 @@ export default function DriverSubscriptionScreen({ navigation }) {
   const [customPlansWithCar, setCustomPlansWithCar] = useState(null);
   const [customPlansWithoutCar, setCustomPlansWithoutCar] = useState(null);
   const [activeSubscription, setActiveSubscription] = useState(null);
+  const subscriptionKeyRef = useRef({ planId: null, key: null });
 
   // Paystack WebView state for direct checkout
   const [paystackUrl, setPaystackUrl] = useState(null);
@@ -238,19 +239,35 @@ export default function DriverSubscriptionScreen({ navigation }) {
   const executeSubscription = async (plan, paymentMethod) => {
     setLoading(true);
     try {
-      const quoteRes = await api.post('/commercial/quotes', {
-        activity: 'ride_subscription_purchase',
-        plan_id: plan.server_id || plan.id,
-      });
-      const quote = quoteRes?.data;
+      const planId = String(plan.server_id || plan.id);
+      const unresolved = subscriptionKeyRef.current;
+      const reuseAttempt = unresolved.planId === planId
+        && unresolved.key
+        && unresolved.quote?.quote_id
+        && !unresolved.completed;
+      let quote = reuseAttempt ? unresolved.quote : null;
+      if (!quote) {
+        const quoteRes = await api.post('/commercial/quotes', {
+          activity: 'ride_subscription_purchase',
+          plan_id: plan.server_id || plan.id,
+        });
+        quote = quoteRes?.data;
+        subscriptionKeyRef.current = {
+          planId,
+          quote,
+          completed: false,
+          key: `MOBILE_SUB_${Date.now()}_${Math.random().toString(36).slice(2)}`,
+        };
+      }
       if (!quote?.quote_id) throw new Error('Unable to issue an authoritative subscription quote.');
       if (!quote.eligible) throw new Error(quote.message || 'Ride subscription is not currently eligible.');
       if ((quote.effective_charge_kobo || 0) > (quote.wallet_balance_kobo || 0)) {
+        subscriptionKeyRef.current.completed = true;
         const err = new Error('Insufficient wallet balance.');
         err.response = { data: { insufficient_balance: true, credit_wallet: true } };
         throw err;
       }
-      const key = `MOBILE_SUB_${Date.now()}_${Math.random().toString(36).slice(2)}`;
+      const key = subscriptionKeyRef.current.key;
       const res = await api.post('/subscription/subscribe', {
         plan_id: plan.server_id || plan.id,
         quote_id: quote.quote_id,
@@ -272,6 +289,7 @@ export default function DriverSubscriptionScreen({ navigation }) {
         return;
       }
 
+      subscriptionKeyRef.current.completed = true;
       const remainingBal = res?.data?.wallet?.available_balance ?? Math.max(0, userWallet - plan.price);
       setUserWallet(remainingBal);
       setActiveSubscription({

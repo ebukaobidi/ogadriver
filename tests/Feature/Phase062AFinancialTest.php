@@ -12,6 +12,7 @@ use App\Models\Transaction;
 use App\Models\TransportJob;
 use App\Models\User;
 use App\Models\Wallet;
+use App\Models\PayoutDestination;
 use App\Services\CommercialTransactionService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
@@ -70,6 +71,13 @@ class Phase062AFinancialTest extends TestCase
             'status' => 'active',
         ]);
 
+        PayoutDestination::create([
+            'user_id' => $user->id, 'bank_code' => '058', 'bank_name' => 'GTBank',
+            'account_number_last4' => '7890', 'account_number_hash' => hash('sha256', '1234567890|' . $user->id),
+            'account_name_verified' => $user->name, 'verification_status' => 'verified',
+            'provider' => 'paystack', 'provider_verification_reference' => 'NUBAN_TEST_' . $user->id,
+            'recipient_code' => 'RCP_TEST_' . $user->id, 'verified_at' => now(), 'is_authorized' => true,
+        ]);
         return [$user->fresh(), $driver->fresh(), $wallet->fresh()];
     }
 
@@ -197,7 +205,7 @@ class Phase062AFinancialTest extends TestCase
         $this->assertSame(500000, $r1['wallet_balance_kobo']);
 
         // Replay the failure notification -> no duplicate credit.
-        $r2 = $svc->reconcilePayout($p1['transaction_reference'], 'failed');
+        $r2 = $svc->reconcilePayout($p1['transaction_reference'], 'failed', $p1['transaction_reference'], 400000, 'NGN');
         $this->assertTrue($r2['idempotent_replay'] ?? false);
         $this->assertSame('5000.00', number_format((float) $wallet->fresh()->available_balance, 2, '.', ''));
         $this->assertSame(2, Transaction::where('wallet_id', $wallet->id)->count());

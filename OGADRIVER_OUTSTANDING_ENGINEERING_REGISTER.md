@@ -1,67 +1,51 @@
 # OgaDriver outstanding engineering register
 
-Baseline: `6df7faa133930634f32a8343184dc66557e16162` on `feature/awesome‑thing`, in sync with origin. Local tag `checkpoint/grok-build-baseline-6df7faa` is not on the remote.
+Current HEAD: `c346c222f5d794e95c3d0f4f43339afcfbcb5b78` on `feature/awesome-thing`.
+Phase 06.2D-C recovery is uncommitted local work. Local tag `checkpoint/phase062d-c-worktree-before-closure` records the worktree before this closure. It is not on the remote.
 
-## Blockers
+## Historical baseline
 
-1. F04 is not accepted. Provider payout submission, verified destinations, listing currency, dynamic savings, payout-history acceptance, and the missing concurrency scenarios are open. Do not treat `6df7faa` as the F04 close.
-2. A live Paystack secret pattern is tracked in `python Scripts/generate_pdf.py`. That file was last changed in parent `fb766ec` and is still in HEAD. Rotate the key. Do not print or copy the value. Public live Paystack and map keys are also tracked in `mobile/eas.json` and in built assets.
-3. `public/downloads/OgaDriver-Partner.apk` and `OgaDriver-Hirer.apk` are about 84 MB each and are required by `/download/partner` and `/download/hirer`. GitHub warned on push. Do not delete them until a replacement URL is live.
-4. Commit `6df7faa` mixes financial source, generated bundles, docs, mobile deletions, and APKs. Later tickets need smaller commits.
+`6df7faa133930634f32a8343184dc66557e16162` was the Grok Build baseline. It is not an F04 or Phase 06.2D acceptance. The reported pre-06.2D HEAD is `c346c22`. The historical PHPUnit cache (153 timings, 57 defect entries) is preserved at `review-evidence/phase062d-c-historical-phpunit.result.cache` and is not a current result.
 
-## F04 work still required
+## Current implementation
 
-### Phase 06.2C runtime status
-- Website and PWA browser runtime: verified.
-- Partner/Hirer Android runtime: blocked; emulator booted but disconnected before package installation.
-- Android native build: blocked by Maven Central DNS/timeout.
-- APK distribution: plan recorded; no APK replaced or published.
-- Independent cross-service Ride/Hire concurrency: unresolved in the MariaDB harness.
+- Trip start checks terminal and in-progress state before the accepted/arrived guard, so a repeated start replays instead of returning 400.
+- One completion broadcasts one status event.
+- Concurrent different-key Ride purchases lock the partner's subscription rows with a current read, so an active entitlement blocks a second charge.
+- The restricted MariaDB harness now runs cross-service overlapping Ride/Hire acceptance, identical-quote subscription replay, funded different-key overlap, one provider submission claim, and interrupted payout recovery.
+- Mobile subscription and payout retries keep an identity for the unresolved operation and allocate a new identity after completion or when the material terms change.
 
-### Phase 06.2B current status
-- Mobile API environment requires explicit configuration.
-- Subscription and job/direct commercial journeys use server quotes and idempotency.
-- Android runtime remains blocked with no attached device/emulator.
-- Independent MariaDB Ride/Hire cross-service worker concurrency remains open.
-- Mobile end-to-end 40-scenario runtime evidence remains partial.
+`config/commercial.php` fee gates remain off unless the environment explicitly enables them. Approved prices are unchanged.
 
-### F04-C verified/current status
-- Subscription listing is NGN and savings are calculated from active plan kobo prices.
-- Read-only reconciliation command is implemented as `app:reconcile-financial-history`.
-- Refund authorization is persisted with original transaction relationships.
-- FIN-03 and provider submission claim now execute in the restricted MariaDB harness.
-- Remaining: independent MariaDB cross-service Ride/Hire acceptance concurrency.
+## Executed evidence
 
-### F04-B verified carryover
-- Verified payout destinations and provider submission claim: passed.
-- Trusted payout reconciliation evidence: passed.
-- Authorized refund event binding: passed.
-- FIN-12 conflicting payout idempotency: passed on restricted MariaDB.
-- Complete PHPUnit suite: 150 passing tests, 635 assertions.
+- Final PHPUnit, 2026-12-18 14:04:07Z: 165 tests, 689 assertions, 0 failures, exit 0. PHP 8.4.25, PHPUnit 11.5.55, sqlite memory.
+- MariaDB harness, 2026-12-18 14:02:52Z: `RESTRICTED_CONCURRENCY_STATUS=PASS` on MariaDB 10.4.32 as `ogadriver_test_runner@127.0.0.1`, disposable database `ogadriver_test_83aaa28b`.
+- Mobile behavioural checks: 14 source checks and 8 store checks, exit 0.
+- Website preview at `http://127.0.0.1:4173/` served `index-dziu4tRh.js`. CacheStorage held the public precache and static images. No wallet or API response was cached. `/admin/login` rendered. Public `/login` redirects to `/`.
 
-- Require a verified payout destination before reservation, and keep the provider verification reference.
-- Submit the payout to the provider after reservation, store the provider's reference, and leave the outcome pending when the provider times out.
-- Make plan-list currency NGN, matching purchase enforcement.
-- Compute savings from the authoritative plan price instead of the hardcoded labels in `SubscriptionController`.
-- Add an acceptance test for `DriverPayoutController::getHistory`.
-- Execute, on the restricted MariaDB harness with real Laravel workers: FIN-03 duplicate job application, FIN-06 Ride/Hire overlap, FIN-12 conflicting idempotency payloads, and concurrent quote consumption.
-- Add the owner-controlled read-only historical reconciliation flow. Do not mutate production history while building it.
-- Prove the mobile clients against `F03_MOBILE_FINANCIAL_API_HANDOVER.md`.
+## Runtime acceptance
 
-## Explicitly out of scope until F04 is accepted
+Native Android launch is not accepted. `adb devices -l` showed device `H6127X6835B01234` as unauthorized during the session and no device at the final check. AVD `Medium_Phone_API_37.0` exists and was not booted. No package was installed.
 
-- Phase 06.2B.
-- Corporate expansion.
-- Enabling `config/commercial.php` gates.
-- Production migrations, live payments, live payouts, and wallet-balance edits.
-- Git LFS, history rewrite, and APK deletion.
+## Conditional acceptance
 
-## Preserved local files
+Phase 06.2D has provisional implementation acceptance. The backend suite and the restricted concurrency harness pass. Native journeys, live provider settlement, and a full two-account recruitment UI run are not accepted.
 
-Do not delete these while they may still hold evidence: `mobile/temp_verify/`, `backend/frontend/temp_routes.json`, `admin_api_audit.cjs`, and the two deploy scripts. Handling is in the hygiene report.
+## Blocked requirements
 
-## Recommended next ticket
+- Android install and launch. Owner action: unlock the phone, accept the USB debugging prompt, or boot `Medium_Phone_API_37.0`, then install the existing Partner and Hirer variants without replacing `public/downloads`.
+- Actual Reverb client receipt. Controller broadcasts are dispatched inside try/catch. No live client received arrival, start, or completion.
+- Full Hirer/Partner recruitment and direct-hire UI execution.
+- Live Paystack settlement. Interrupted payouts stay reserved until authoritative reconciliation. No live transfer was sent.
 
-Engineering Ticket F04 — Final Financial Acceptance, limited to the rows marked FAIL or NOT IMPLEMENTED in `F04_CURRENT_ACCEPTANCE_MATRIX.md`.
+## Owner-controlled release gates
 
-First implementation slice: verified destination plus real provider submission and reference, with the existing reservation and `reconcilePayout` left as the ledger. Second slice: the four unexecuted MariaDB scenarios. Third slice: NGN listing currency and computed savings.
+- Paystack credential rotation is not complete. A live-key pattern remains in history at `python Scripts/generate_pdf.py`, and public keys remain in mobile config and built assets. Do not treat deletion from a future commit as removal from history.
+- Do not enable hire application, direct contract, minimum-deposit, hire-points, legacy-subscription, or loyalty-discount gates.
+- Do not replace the downloadable APKs until `/download/partner` and `/download/hirer` have a replacement.
+- Do not deploy, push, or run production migrations from this closure.
+
+## Do not start
+
+Phase 07 is not started. Corporate, enterprise, and advanced AI work remain out of scope.

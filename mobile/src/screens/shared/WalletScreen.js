@@ -22,6 +22,7 @@ try {
   Clipboard = null;
 }
 import { walletService, authService, extractArray, api } from '../../api/api';
+import { getPendingCommercialAction } from '../../services/eligibilityService';
 import { useTheme } from '../../context/ThemeContext';
 import { useCountry } from '../../context/CountryContext';
 import { WebView } from 'react-native-webview';
@@ -222,8 +223,29 @@ export default function WalletScreen({ navigation, route }) {
       Alert.alert('Payment Received!', 'Verifying your payment and crediting your wallet...');
       if (paystackRef) {
         try {
-          await walletService.verifyPayment(paystackRef);
-        } catch (e) {}
+          const verified = await walletService.verifyPayment(paystackRef);
+          await loadWallet();
+          const currentUser = await authService.getCurrentUser().catch(() => null);
+          const accountId = currentUser?.id || currentUser?.user?.id || null;
+          const pending = accountId ? await getPendingCommercialAction(accountId) : null;
+          if (pending && verified?.success !== false) {
+            setShowPaystackWebView(false);
+            Alert.alert(
+              'Funding Verified',
+              'Your wallet was updated. Review the original action and confirm it again.',
+              [{
+                text: 'Continue',
+                onPress: () => navigation.navigate(pending.returnScreen || 'DriverJobs', {
+                  pendingCommercialAction: pending,
+                  refreshAuthoritativeQuote: true,
+                }),
+              }]
+            );
+            return;
+          }
+        } catch (e) {
+          Alert.alert('Verification Pending', 'Funding could not be verified. You can retry verification from the wallet.');
+        }
       }
       loadWallet();
     } else if (url.includes('cancel') || url.includes('failed')) {

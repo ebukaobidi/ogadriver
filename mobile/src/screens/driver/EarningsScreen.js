@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   View,
   Text,
@@ -18,6 +18,7 @@ import { authService, api, extractArray } from '../../api/api';
 import { Ionicons } from '@expo/vector-icons';
 import { useTheme } from '../../context/ThemeContext';
 import { useCountry } from '../../context/CountryContext';
+import { getPendingCommercialAction } from '../../services/eligibilityService';
 
 const Storage = {
   getItemAsync: async (key) => {
@@ -41,7 +42,7 @@ const Storage = {
 
 const PRESET_CASHOUT_AMOUNTS = [5000, 10000, 25000, 50000];
 
-export default function EarningsScreen({ navigation }) {
+export default function EarningsScreen({ navigation, route }) {
   const insets = useSafeAreaInsets();
   const { isDark } = useTheme();
   const { country: globalCountry, getBanksForCountry } = useCountry();
@@ -74,6 +75,7 @@ export default function EarningsScreen({ navigation }) {
   const [showCashoutModal, setShowCashoutModal] = useState(false);
   const [withdrawAmount, setWithdrawAmount] = useState('10000');
   const [withdrawing, setWithdrawing] = useState(false);
+  const payoutAttemptRef = useRef(null);
 
   const currencySymbol = globalCountry?.symbol || '₦';
 
@@ -191,6 +193,30 @@ export default function EarningsScreen({ navigation }) {
     return unsubscribe;
   }, [navigation, globalCountry]);
 
+  useEffect(() => {
+    const restorePending = async () => {
+      const routePending = route?.params?.pendingCommercialAction;
+      if (!routePending) return;
+      const user = await authService.getCurrentUser().catch(() => null);
+      const accountId = user?.id || user?.user?.id || null;
+      if (!accountId || String(routePending.accountId) !== String(accountId)) return;
+      const pending = await getPendingCommercialAction(accountId);
+      if (!pending) return;
+      Alert.alert(
+        'Action Ready',
+        'Your original action is available. Return to review the refreshed quote and confirm it explicitly.',
+        [{
+          text: 'Continue',
+          onPress: () => navigation.navigate(pending.returnScreen || 'DriverJobs', {
+            pendingCommercialAction: pending,
+            refreshAuthoritativeQuote: true,
+          }),
+        }, { text: 'Not Now', style: 'cancel' }]
+      );
+    };
+    restorePending();
+  }, [route?.params?.pendingCommercialAction]);
+
   const onRefresh = async () => {
     setRefreshing(true);
     await fetchEarningsAndBank();
@@ -302,7 +328,22 @@ export default function EarningsScreen({ navigation }) {
           Alert.alert('Invalid Amount', 'Minimum payout is ₦1,000.');
           return;
         }
-        const idempotencyKey = `MOBILE_PAYOUT_${Date.now()}_${Math.random().toString(36).slice(2)}`;
+        const priorAttempt = payoutAttemptRef.current;
+        const sameUnresolvedAttempt = priorAttempt
+          && !priorAttempt.completed
+          && priorAttempt.amount === amount
+          && priorAttempt.destinationId === linkedBank.payoutDestinationId;
+        const idempotencyKey = sameUnresolvedAttempt
+          ? priorAttempt.key
+          : `MOBILE_PAYOUT_${Date.now()}_${Math.random().toString(36).slice(2)}`;
+        if (!sameUnresolvedAttempt) {
+          payoutAttemptRef.current = {
+            amount,
+            destinationId: linkedBank.payoutDestinationId,
+            key: idempotencyKey,
+            completed: false,
+          };
+        }
         try {
           setWithdrawing(true);
           const res = await api.post('/drivers/payout/request', {
@@ -311,6 +352,7 @@ export default function EarningsScreen({ navigation }) {
           }, {
             headers: { 'Idempotency-Key': idempotencyKey },
           });
+          if (payoutAttemptRef.current) payoutAttemptRef.current.completed = true;
           setShowCashoutModal(false);
           Alert.alert(
             'Payout Pending',

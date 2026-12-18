@@ -994,6 +994,21 @@ class BookingController extends Controller
                 'message' => 'Unauthorized',
             ], 403);
         }
+        if (!$booking->isAccepted() && $booking->status !== 'arrived') {
+            return response()->json([
+                'success' => false,
+                'error_code' => 'INVALID_BOOKING_TRANSITION',
+                'message' => 'Booking must be accepted before the driver can mark arrival.',
+            ], 409);
+        }
+        if ($booking->status === 'arrived') {
+            return response()->json([
+                'success' => true,
+                'idempotent_replay' => true,
+                'data' => $booking->fresh(['driver.user', 'driver.vehicle', 'hirer.user']),
+                'message' => 'Driver arrival is already recorded.',
+            ], 200);
+        }
 
         $booking->update([
             'status' => 'arrived',
@@ -1095,18 +1110,40 @@ class BookingController extends Controller
     {
         $booking = Booking::with(['driver.user', 'driver.vehicle', 'hirer.user'])->findOrFail($id);
 
-        if ($booking->driver->user_id !== auth()->id()) {
+        if (!$booking->driver || $booking->driver->user_id !== auth()->id()) {
             return response()->json([
                 'success' => false,
                 'message' => 'Unauthorized',
             ], 403);
         }
 
+        if (in_array($booking->status, ['completed', 'cancelled'], true)) {
+            return response()->json([
+                'success' => false,
+                'error_code' => 'INVALID_BOOKING_TRANSITION',
+                'message' => 'A completed or cancelled booking cannot be started.',
+            ], 409);
+        }
+        if ($booking->status === 'in_progress') {
+            return response()->json([
+                'success' => true,
+                'idempotent_replay' => true,
+                'data' => $booking->fresh(['driver.user', 'driver.vehicle', 'hirer.user']),
+                'message' => 'Booking is already in progress.',
+            ], 200);
+        }
         if (!$booking->isAccepted() && $booking->status !== 'arrived') {
             return response()->json([
                 'success' => false,
                 'message' => 'Booking must be accepted before starting',
             ], 400);
+        }
+        if ($booking->pin_generated_at && !$booking->pin_verified_at) {
+            return response()->json([
+                'success' => false,
+                'error_code' => 'TRIP_PIN_REQUIRED',
+                'message' => 'Verify the Hirer-generated trip PIN before starting this ride.',
+            ], 403);
         }
 
         $booking->update([
@@ -1156,6 +1193,21 @@ class BookingController extends Controller
                 'success' => false,
                 'message' => 'Unauthorized',
             ], 403);
+        }
+        if ($booking->status === 'completed') {
+            return response()->json([
+                'success' => true,
+                'idempotent_replay' => true,
+                'data' => $booking->fresh(['driver.user', 'driver.vehicle', 'hirer.user']),
+                'message' => 'Booking is already completed.',
+            ], 200);
+        }
+        if ($booking->status === 'cancelled') {
+            return response()->json([
+                'success' => false,
+                'error_code' => 'INVALID_BOOKING_TRANSITION',
+                'message' => 'A cancelled booking cannot be completed.',
+            ], 409);
         }
 
         if (!$booking->isInProgress()) {
@@ -1268,8 +1320,6 @@ class BookingController extends Controller
             }
         }
 
-        broadcast(new BookingStatusUpdated($booking, 'completed'));
-
         return response()->json([
             'success' => true,
             'data' => $booking,
@@ -1298,8 +1348,10 @@ class BookingController extends Controller
         if ($booking->isCompleted() || $booking->isCancelled()) {
             return response()->json([
                 'success' => false,
+                'error_code' => 'INVALID_BOOKING_TRANSITION',
                 'message' => 'Cannot cancel completed or cancelled booking',
-            ], 400);
+                'idempotent_replay' => $booking->isCancelled(),
+            ], $booking->isCancelled() ? 200 : 409);
         }
 
         // Free up availability
@@ -1338,6 +1390,13 @@ class BookingController extends Controller
         ]);
 
         $booking = Booking::findOrFail($id);
+        if (!$booking->isPending()) {
+            return response()->json([
+                'success' => false,
+                'error_code' => 'RIDE_REQUEST_UNAVAILABLE',
+                'message' => 'This ride request is no longer pending bids.',
+            ], 409);
+        }
         $extraFare = (float) $request->input('additional_fare', 1500);
 
         $booking->update([
@@ -1698,6 +1757,13 @@ class BookingController extends Controller
     public function acceptBid(Request $request, string $id, ?string $bidId = null): JsonResponse
     {
         $booking = Booking::findOrFail($id);
+        if (!$booking->isPending()) {
+            return response()->json([
+                'success' => false,
+                'error_code' => 'INVALID_BOOKING_TRANSITION',
+                'message' => 'This ride is no longer pending bid acceptance.',
+            ], $booking->status === 'accepted' ? 200 : 409);
+        }
         $metadata = $booking->metadata ?? [];
         $bids = $metadata['bids'] ?? [];
 

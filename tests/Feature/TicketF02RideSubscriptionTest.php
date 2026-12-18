@@ -780,7 +780,11 @@ class TicketF02RideSubscriptionTest extends TestCase
         $this->assertTrue($elig->hasActiveRideSubscription($user));
 
         // Refund subscription debit -> immediately invalidates Ride entitlement
-        $refund = $svc->executeRefund($user, $purchase['transaction_reference'], 30000, 'F02_18_REFUND');
+        $refund = $svc->executeAuthorizedRefund($user, $purchase['transaction_reference'], 30000, 'F02_18_REFUND', [
+            'event_type' => 'approved_administrative_refund',
+            'event_reference' => 'F02_18_EVENT',
+            'policy' => 'approved',
+        ]);
         $this->assertTrue($refund['success']);
         $this->assertFalse($elig->hasActiveRideSubscription($user->fresh()));
         $this->actingAs($user->fresh(), 'sanctum')->getJson('/api/subscription/status')

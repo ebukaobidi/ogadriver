@@ -78,6 +78,21 @@ if (($argv[1] ?? '') === '--worker') {
         exit(0);
     }
 
+    if ($scenario === 'accept_booking') {
+        auth()->login($user);
+        $request = Illuminate\Http\Request::create('/api/bookings/' . $targetId . '/accept', 'POST', [
+            'quote_id' => $quoteId,
+            'idempotency_key' => $idemKey,
+        ]);
+        $request->headers->set('Idempotency-Key', $idemKey);
+        app()->instance('request', $request);
+        $response = app(App\Http\Controllers\Api\BookingController::class)->acceptBooking((string) $targetId);
+        $payload = $response->getData(true);
+        $code = $payload['error_code'] ?? ((($payload['success'] ?? false) === true) ? 'APPROVED' : 'REJECTED');
+        echo "W{$workerId}:{$code}\n";
+        exit(0);
+    }
+
     if ($scenario === 'ride_subscription_purchase') {
         $res = $svc->executeRideSubscriptionPurchase($user, $targetId, $idemKey, $quoteId);
         $wallet = $user->fresh()->wallet;
@@ -107,7 +122,19 @@ if (($argv[1] ?? '') === '--worker') {
 
     if ($scenario === 'refund') {
         $amountKobo = (int) ($extra !== '' ? $extra : 70000);
-        $res = $svc->executeRefund($user, $quoteId, $amountKobo, $idemKey);
+        $refundEvent = [
+            'event_type' => 'approved_administrative_refund',
+            'event_reference' => 'FIN09_EVENT_' . $idemKey,
+            'policy' => 'approved',
+        ];
+        try {
+            $res = $svc->executeAuthorizedRefund($user, $quoteId, $amountKobo, $idemKey, $refundEvent);
+        } catch (Illuminate\Database\QueryException $e) {
+            if (!str_contains($e->getMessage(), '1213')) {
+                throw $e;
+            }
+            $res = $svc->executeAuthorizedRefund($user, $quoteId, $amountKobo, $idemKey, $refundEvent);
+        }
         echo "W{$workerId}:" . ($res['success'] ? 'APPROVED' : ($res['error_code'] ?? 'REJECTED')) . "\n";
         exit(0);
     }
@@ -128,7 +155,10 @@ if (($argv[1] ?? '') === '--worker') {
         ]);
         app()->instance(App\Services\PaystackTransferService::class, $mock);
         $res = app(App\Services\CommercialTransactionService::class)->submitReservedPayout($quoteId);
-        echo "W{$workerId}:" . ($res['success'] ? 'APPROVED' : ($res['error_code'] ?? 'REJECTED')) . "\n";
+        $label = ($res['idempotent_replay'] ?? false)
+            ? 'REPLAY'
+            : (($res['success'] ?? false) ? 'APPROVED' : ($res['error_code'] ?? 'REJECTED'));
+        echo "W{$workerId}:{$label}:REF=" . ($res['provider_transfer_id'] ?? '') . "\n";
         exit(0);
     }
 
@@ -286,6 +316,96 @@ try {
     );
     $acceptedOverlap = App\Models\Booking::whereIn('id', [$c2->id, $c3->id])->where('status', 'accepted')->count();
 
+    // FIN-06 cross-service: concurrent overlapping Ride acceptance and Hire acceptance.
+    $xRole = App\Models\Role::firstOrCreate(['slug' => 'driver'], ['name' => 'Driver', 'description' => 'Driver']);
+    $xHirerRole = App\Models\Role::firstOrCreate(['slug' => 'hirer'], ['name' => 'Hirer', 'description' => 'Hirer']);
+    $xHirerUser = App\Models\User::create([
+        'name' => 'FIN06X Hirer', 'email' => 'fin06x_hirer@example.test', 'phone' => '+2348066660001',
+        'password' => bcrypt('password'), 'role_id' => $xHirerRole->id, 'is_active' => true,
+    ]);
+    $xHirer = App\Models\Hirer::create(['user_id' => $xHirerUser->id]);
+    $xUser = App\Models\User::create([
+        'name' => 'FIN06X Dual Partner', 'email' => 'fin06x_partner@example.test', 'phone' => '+2348066660002',
+        'password' => bcrypt('password'), 'role_id' => $xRole->id, 'is_active' => true,
+    ]);
+    $xDriver = App\Models\Driver::create([
+        'user_id' => $xUser->id, 'status' => 'active', 'has_vehicle' => true, 'is_available' => true,
+    ]);
+    $xDriver->forceFill([
+        'biometric_verified' => true,
+        'operative_preferences' => json_encode(['service_category' => 'dual_service']),
+    ])->save();
+    App\Models\Guarantor::create([
+        'driver_id' => $xDriver->id,
+        'full_name' => 'FIN06X Guarantor',
+        'phone_number' => '+2348066660099',
+        'email' => 'fin06x_guarantor@example.test',
+        'employment_type' => 'business_owner',
+        'id_number' => 'FIN06X-ID',
+        'is_verified' => true,
+        'verified_at' => now(),
+    ]);
+    App\Models\DriverDocument::create([
+        'driver_id' => $xDriver->id, 'document_type' => 'drivers_license', 'file_path' => 'driver-documents/fin06x-license.pdf',
+        'status' => 'approved', 'is_verified' => true, 'expiry_date' => now()->addYear(),
+    ]);
+    App\Models\DriverDocument::create([
+        'driver_id' => $xDriver->id, 'document_type' => 'vehicle_registration', 'file_path' => 'driver-documents/fin06x-vehicle.pdf',
+        'status' => 'approved', 'is_verified' => true, 'expiry_date' => now()->addYear(),
+    ]);
+    App\Models\DriverVehicle::create([
+        'driver_id' => $xDriver->id, 'make' => 'Toyota', 'model' => 'Corolla', 'year' => 2022,
+        'color' => 'Black', 'plate_number' => 'FIN-06X', 'vehicle_type' => 'sedan', 'ownership_type' => 'personal',
+    ]);
+    $xWallet = App\Models\Wallet::create([
+        'user_id' => $xUser->id, 'balance' => '5000.00', 'available_balance' => '5000.00',
+        'currency' => 'NGN', 'status' => 'active',
+    ]);
+    App\Models\Subscription::create([
+        'user_id' => $xUser->id, 'type' => 'driver_monthly', 'status' => 'active', 'amount' => 6000,
+        'starts_at' => now()->subDay(), 'ends_at' => now()->addMonth(),
+    ]);
+    $xStart = now()->addDays(20);
+    $xRide = App\Models\Booking::create([
+        'hirer_id' => $xHirer->id, 'driver_id' => $xDriver->id, 'title' => 'FIN06X Ride', 'vehicle_type' => 'sedan',
+        'booking_mode' => 'ride', 'status' => 'pending', 'pickup_location' => 'VI',
+        'pickup_latitude' => 6.42, 'pickup_longitude' => 3.42, 'dropoff_location' => 'Ikoyi',
+        'dropoff_latitude' => 6.45, 'dropoff_longitude' => 3.43,
+        'pickup_time' => $xStart, 'start_date' => $xStart, 'end_date' => $xStart->copy()->addHours(3), 'agreed_rate' => 4500,
+    ]);
+    $xHire = App\Models\Booking::create([
+        'hirer_id' => $xHirer->id, 'driver_id' => $xDriver->id, 'title' => 'FIN06X Hire', 'vehicle_type' => 'sedan',
+        'booking_mode' => 'direct', 'status' => 'pending', 'pickup_location' => 'VI',
+        'pickup_latitude' => 6.42, 'pickup_longitude' => 3.42, 'dropoff_location' => 'Lekki',
+        'dropoff_latitude' => 6.45, 'dropoff_longitude' => 3.47,
+        'pickup_time' => $xStart->copy()->addHour(), 'start_date' => $xStart, 'end_date' => $xStart->copy()->addHours(4), 'agreed_rate' => 20000,
+    ]);
+    $xHireQuote = $txSvc->issueQuote($xUser->fresh(), 'direct_contract_acceptance', (string) $xHire->id);
+    [$fin06xA, $fin06xB] = runConcurrentPair(
+        "php \"{$script}\" --worker accept_booking 1 {$xUser->id} {$xRide->id} \"\" FIN06X_RIDE",
+        "php \"{$script}\" --worker accept_booking 2 {$xUser->id} {$xHire->id} {$xHireQuote['quote_id']} FIN06X_HIRE",
+        $root, $childEnv
+    );
+    $fin06xAccepted = App\Models\Booking::whereIn('id', [$xRide->id, $xHire->id])->where('status', 'accepted')->count();
+    $fin06xDebits = App\Models\Transaction::where('wallet_id', $xWallet->id)->count();
+    $xClear = App\Models\Booking::create([
+        'hirer_id' => $xHirer->id, 'driver_id' => $xDriver->id, 'title' => 'FIN06X Clear', 'vehicle_type' => 'sedan',
+        'booking_mode' => 'direct', 'status' => 'pending', 'pickup_location' => 'VI',
+        'pickup_latitude' => 6.42, 'pickup_longitude' => 3.42, 'dropoff_location' => 'Lekki',
+        'dropoff_latitude' => 6.45, 'dropoff_longitude' => 3.47,
+        'pickup_time' => now()->addDays(40), 'start_date' => now()->addDays(40), 'end_date' => now()->addDays(41), 'agreed_rate' => 20000,
+    ]);
+    $clearQuote = $txSvc->issueQuote($xUser->fresh(), 'direct_contract_acceptance', (string) $xClear->id);
+    auth()->login($xUser->fresh());
+    $clearRequest = Illuminate\Http\Request::create('/api/bookings/' . $xClear->id . '/accept', 'POST', [
+        'quote_id' => $clearQuote['quote_id'] ?? '',
+        'idempotency_key' => 'FIN06X_CLEAR',
+    ]);
+    $clearRequest->headers->set('Idempotency-Key', 'FIN06X_CLEAR');
+    app()->instance('request', $clearRequest);
+    $clearResponse = app(App\Http\Controllers\Api\BookingController::class)->acceptBooking((string) $xClear->id);
+    $fin06xClear = ($clearResponse->getData(true)['success'] ?? false) ? 'APPROVED' : ($clearResponse->getData(true)['error_code'] ?? 'REJECTED');
+
     // FIN-07: Concurrent duplicate Ride subscription purchase
     (new \Database\Seeders\SubscriptionPlanSeeder())->run();
     $rideRole = App\Models\Role::firstOrCreate(['slug' => 'driver'], ['name' => 'Driver', 'description' => 'Driver']);
@@ -319,10 +439,9 @@ try {
     $monthly = App\Models\SubscriptionPlan::where('target_role', 'operative')
         ->where('driver_category', 'with_car')->where('period', 'Monthly')->firstOrFail();
     $fin07QuoteA = $txSvc->issueQuote($rideUser->fresh(), 'ride_subscription_purchase', (string) $monthly->id);
-    $fin07QuoteB = $txSvc->issueQuote($rideUser->fresh(), 'ride_subscription_purchase', (string) $monthly->id);
     [$fin07A, $fin07B] = runConcurrentPair(
         "php \"{$script}\" --worker ride_subscription_purchase 1 {$rideUser->id} {$monthly->id} {$fin07QuoteA['quote_id']} FIN07_SAME",
-        "php \"{$script}\" --worker ride_subscription_purchase 2 {$rideUser->id} {$monthly->id} {$fin07QuoteB['quote_id']} FIN07_SAME",
+        "php \"{$script}\" --worker ride_subscription_purchase 2 {$rideUser->id} {$monthly->id} {$fin07QuoteA['quote_id']} FIN07_SAME",
         $root, $childEnv
     );
     $fin07Debits = App\Models\Transaction::where('category', 'subscription')->count();
@@ -355,7 +474,7 @@ try {
         'color' => 'Silver', 'plate_number' => 'FIN-07-DIFF', 'vehicle_type' => 'sedan', 'ownership_type' => 'personal',
     ]);
     $rideDiffWallet = App\Models\Wallet::create([
-        'user_id' => $rideDiffUser->id, 'balance' => '10000.00', 'available_balance' => '8000.00',
+        'user_id' => $rideDiffUser->id, 'balance' => '20000.00', 'available_balance' => '20000.00',
         'currency' => 'NGN', 'status' => 'active',
     ]);
     $fin07DiffQuoteA = $txSvc->issueQuote($rideDiffUser->fresh(), 'ride_subscription_purchase', (string) $monthly->id);
@@ -582,17 +701,84 @@ try {
         $root, $childEnv
     );
 
+    // Interrupted payout recovery. No live transfer is sent.
+    $intUser = App\Models\User::create([
+        'name' => 'INT Payout User', 'email' => 'intpayout@example.test', 'phone' => '+2348055580001',
+        'password' => bcrypt('password'), 'role_id' => $fin1Role->id, 'is_active' => true,
+    ]);
+    App\Models\Driver::create(['user_id' => $intUser->id, 'status' => 'active', 'has_vehicle' => true]);
+    $intWallet = App\Models\Wallet::create([
+        'user_id' => $intUser->id, 'balance' => '8000.00', 'available_balance' => '8000.00',
+        'currency' => 'NGN', 'status' => 'active',
+    ]);
+    $intDest = App\Models\PayoutDestination::create([
+        'user_id' => $intUser->id, 'bank_code' => '058', 'bank_name' => 'GTBank',
+        'account_number_last4' => '3333', 'account_number_hash' => hash('sha256', '1234563333'),
+        'account_name_verified' => 'INT Payout User', 'verification_status' => 'verified',
+        'provider' => 'paystack', 'provider_verification_reference' => 'NUBAN_INT',
+        'recipient_code' => 'RCP_INT', 'verified_at' => now(), 'is_authorized' => true,
+    ]);
+    $beforeSubmit = $txSvc->executePayoutReservation($intUser->fresh(), 400000, 'INT_BEFORE', $intDest->id);
+    $beforeRow = App\Models\DriverPayout::where('transfer_reference', $beforeSubmit['transaction_reference'])->first();
+    $interruptBefore = $beforeRow
+        && $beforeRow->submission_status === 'reserved'
+        && (string) $intWallet->fresh()->available_balance === '4000.00';
+    $beforeRow->forceFill(['submission_status' => 'submission_pending', 'submission_claimed_at' => now()])->save();
+    $noCall = Mockery::mock(App\Services\PaystackTransferService::class);
+    $noCall->shouldReceive('initiateTransfer')->never();
+    app()->instance(App\Services\PaystackTransferService::class, $noCall);
+    $claimedReplay = app(App\Services\CommercialTransactionService::class)->submitReservedPayout($beforeSubmit['transaction_reference']);
+    $interruptClaimed = ($claimedReplay['idempotent_replay'] ?? false) === true
+        && (string) $intWallet->fresh()->available_balance === '4000.00';
+
+    $uncertainReserve = $txSvc->executePayoutReservation($intUser->fresh(), 100000, 'INT_UNCERTAIN', $intDest->id);
+    $uncertainMock = Mockery::mock(App\Services\PaystackTransferService::class);
+    $uncertainMock->shouldReceive('initiateTransfer')->once()->andReturn([
+        'success' => false,
+        'uncertain' => true,
+        'message' => 'provider timeout before acknowledgement',
+    ]);
+    app()->instance(App\Services\PaystackTransferService::class, $uncertainMock);
+    $uncertainResult = app(App\Services\CommercialTransactionService::class)->submitReservedPayout($uncertainReserve['transaction_reference']);
+    $uncertainRow = App\Models\DriverPayout::where('transfer_reference', $uncertainReserve['transaction_reference'])->first();
+    $interruptUncertain = ($uncertainResult['payout_status'] ?? '') === 'reconciliation_required'
+        && $uncertainRow
+        && $uncertainRow->submission_status === 'reconciliation_required'
+        && $uncertainRow->transfer_reference === $uncertainReserve['transaction_reference']
+        && (string) $intWallet->fresh()->available_balance === '3000.00';
+
+    $ackReserve = $txSvc->executePayoutReservation($intUser->fresh(), 100000, 'INT_ACK', $intDest->id);
+    $ackRow = App\Models\DriverPayout::where('transfer_reference', $ackReserve['transaction_reference'])->first();
+    $ackRow->forceFill([
+        'submission_status' => 'submission_pending',
+        'provider_transfer_id' => 'TRF_STABLE_ACK',
+        'provider_reference' => $ackRow->transfer_reference,
+    ])->save();
+    $ackMock = Mockery::mock(App\Services\PaystackTransferService::class);
+    $ackMock->shouldReceive('initiateTransfer')->never();
+    app()->instance(App\Services\PaystackTransferService::class, $ackMock);
+    $ackReplay = app(App\Services\CommercialTransactionService::class)->submitReservedPayout($ackReserve['transaction_reference']);
+    $ackRow->refresh();
+    $interruptAck = ($ackReplay['idempotent_replay'] ?? false) === true
+        && $ackRow->provider_transfer_id === 'TRF_STABLE_ACK'
+        && $ackRow->provider_reference === $ackReserve['transaction_reference'];
+
     echo "ENGINE={$ver}\n";
     echo "RESTRICTED_USER={$cfg['user']}@{$cfg['host']}\n";
     echo "DISPOSABLE_DB={$dbName}\n";
     echo "FIN04={$f4a} | {$f4b} | BAL={$balFin04} | APPS={$appsFin04}\n";
     echo "FIN05={$f5a} | {$f5b} | TOTAL={$totFin05} | AVAIL={$availFin05}\n";
     echo "FIN06={$f6a} | {$f6b} | ACCEPTED_OVERLAP={$acceptedOverlap}\n";
+    echo "FIN06X={$fin06xA} | {$fin06xB} | ACCEPTED={$fin06xAccepted} | DEBITS={$fin06xDebits} | CLEAR={$fin06xClear}\n";
     echo "FIN07={$fin07A} | {$fin07B} | DEBITS={$fin07Debits} | ENTITLEMENTS={$fin07Entitlements} | TOTAL={$fin07Total} | AVAIL={$fin07Avail}\n";
     echo "FIN07_DIFFERENT_KEYS={$fin07DiffA} | {$fin07DiffB} | DEBITS={$fin07DiffDebits} | ENTITLEMENTS={$fin07DiffEntitlements}\n";
     echo "FIN08={$fin08A} | {$fin08B} | DEBITS={$fin08Debits} | ENTITLEMENTS={$fin08Entitlements} | AVAIL={$fin08Avail}\n";
     echo "FIN01={$fin1A} | {$fin1B} | RESERVED_TXS={$fin1Reserved} | AVAIL={$fin1Avail}\n";
     echo "PROVIDER_CLAIM={$providerA} | {$providerB}\n";
+    echo "INTERRUPT_BEFORE=" . ($interruptBefore ? 'RESERVED' : 'FAIL')
+        . " | CLAIM_REPLAY=" . ($interruptClaimed ? 'HELD' : 'FAIL')
+        . " | UNCERTAIN=" . ($interruptUncertain ? 'HELD' : 'FAIL')
+        . " | ACK=" . ($interruptAck ? 'STABLE' : 'FAIL') . "\n";
     echo "FIN02={$fin2A} | {$fin2B} | DEPOSITS={$fin2Deposits} | AVAIL={$fin2Avail}\n";
     echo "FIN09={$fin9A} | {$fin9B} | REFUNDS={$fin9Refunds}\n";
     echo "FIN11_SUCCESS={$fin11Success['final_status']} | REPLAY={$fin11SuccessRepeat['final_status']} | FAIL={$fin11Failed['final_status']} | FAIL_REPLAY={$fin11FailedRepeat['final_status']} | FAIL_AVAIL={$fin11FailAvail}\n";
@@ -605,12 +791,20 @@ try {
         && $totFin05 === '2000.00'
         && $availFin05 === '500.00'
         && $acceptedOverlap === 1
+        && $fin06xAccepted === 1
+        && $fin06xDebits <= 1
+        && $fin06xClear === 'APPROVED'
+        && (str_contains($fin06xA . $fin06xB, 'SCHEDULE_CONFLICT'))
         && $fin07Debits === 1
         && $fin07Entitlements === 1
         && $fin07Total === '4000.00'
         && $fin07Avail === '2000.00'
+        && str_contains($fin07A, 'APPROVED')
+        && str_contains($fin07B, 'APPROVED')
+        && !str_contains($fin07A . $fin07B, 'IDEMPOTENCY_CONFLICT')
         && $fin07DiffDebits === 1
         && $fin07DiffEntitlements === 1
+        && str_contains($fin07DiffA . $fin07DiffB, 'OVERLAPPING_SUBSCRIPTION_NOT_PERMITTED')
         && $fin08Debits <= 1
         && $fin08Entitlements <= 1
         && (float) $fin08Avail >= 0
@@ -628,7 +822,14 @@ try {
         && (str_contains($fin12A, 'IDEMPOTENCY_CONFLICT') || str_contains($fin12B, 'IDEMPOTENCY_CONFLICT'))
         && $fin3Applications === 1
         && $fin3Debits <= 1
-        && (str_contains($providerA, 'APPROVED') || str_contains($providerB, 'APPROVED'))
+        && (
+            (str_contains($providerA, 'APPROVED') && str_contains($providerB, 'REPLAY'))
+            || (str_contains($providerB, 'APPROVED') && str_contains($providerA, 'REPLAY'))
+        )
+        && $interruptBefore
+        && $interruptClaimed
+        && $interruptUncertain
+        && $interruptAck
     );
     echo 'RESTRICTED_CONCURRENCY_STATUS=' . ($pass ? 'PASS' : 'FAIL') . "\n";
     exit($pass ? 0 : 1);

@@ -289,7 +289,9 @@ class TicketF03WalletSettlementTest extends TestCase
     {
         [$user, $wallet] = $this->makeUser('F03 Refund', 5000, 5000);
         $tx = $this->refundableDebit($user, $wallet, 'F03_REFUND_ORIG', 100000);
-        $refund = app(CommercialTransactionService::class)->executeRefund($user, $tx->reference, 70000, 'F03_REFUND_PARTIAL');
+        $refund = app(CommercialTransactionService::class)->executeAuthorizedRefund($user, $tx->reference, 70000, 'F03_REFUND_PARTIAL', [
+            'event_type' => 'approved_administrative_refund', 'event_reference' => 'F03_PARTIAL_EVENT', 'policy' => 'approved',
+        ]);
         $this->assertTrue($refund['success']);
     }
 
@@ -298,8 +300,12 @@ class TicketF03WalletSettlementTest extends TestCase
         [$user, $wallet] = $this->makeUser('F03 Overrefund', 5000, 5000);
         $tx = $this->refundableDebit($user, $wallet, 'F03_OVER_ORIG', 100000);
         $service = app(CommercialTransactionService::class);
-        $this->assertTrue($service->executeRefund($user, $tx->reference, 70000, 'F03_REFUND_A')['success']);
-        $result = $service->executeRefund($user, $tx->reference, 70000, 'F03_REFUND_B');
+        $this->assertTrue($service->executeAuthorizedRefund($user, $tx->reference, 70000, 'F03_REFUND_A', [
+            'event_type' => 'approved_administrative_refund', 'event_reference' => 'F03_OVER_EVENT_A', 'policy' => 'approved',
+        ])['success']);
+        $result = $service->executeAuthorizedRefund($user, $tx->reference, 70000, 'F03_REFUND_B', [
+            'event_type' => 'approved_administrative_refund', 'event_reference' => 'F03_OVER_EVENT_B', 'policy' => 'approved',
+        ]);
         $this->assertFalse($result['success']);
         $this->assertSame('CUMULATIVE_REFUND_EXCEEDS_ORIGINAL', $result['error_code']);
     }
@@ -309,9 +315,11 @@ class TicketF03WalletSettlementTest extends TestCase
         [$owner, $wallet] = $this->makeUser('F03 Owner', 5000, 5000);
         [$other] = $this->makeUser('F03 Other', 5000, 5000);
         $tx = $this->refundableDebit($owner, $wallet, 'F03_UNAUTH_ORIG', 100000);
-        $result = app(CommercialTransactionService::class)->executeRefund($other, $tx->reference, 10000, 'F03_UNAUTH_REFUND');
+        $result = app(CommercialTransactionService::class)->executeAuthorizedRefund($other, $tx->reference, 10000, 'F03_UNAUTH_REFUND', [
+            'event_type' => 'approved_administrative_refund', 'event_reference' => 'F03_UNAUTH_EVENT', 'policy' => 'approved',
+        ]);
         $this->assertFalse($result['success']);
-        $this->assertSame('ORIGINAL_TRANSACTION_NOT_FOUND', $result['error_code']);
+        $this->assertSame('REFUND_ACTOR_NOT_AUTHORIZED', $result['error_code']);
     }
 
     public function test_f03_25_refund_against_ordinary_wallet_credit(): void
@@ -322,7 +330,9 @@ class TicketF03WalletSettlementTest extends TestCase
             'balance_before' => 0, 'balance_after' => 100,
             'status' => 'completed', 'description' => 'Deposit', 'reference' => 'F03_CREDIT_REFUND',
         ]);
-        $result = app(CommercialTransactionService::class)->executeRefund($user, $tx->reference, 10000, 'F03_CREDIT_REFUND_KEY');
+        $result = app(CommercialTransactionService::class)->executeAuthorizedRefund($user, $tx->reference, 10000, 'F03_CREDIT_REFUND_KEY', [
+            'event_type' => 'approved_administrative_refund', 'event_reference' => 'F03_CREDIT_EVENT', 'policy' => 'approved',
+        ]);
         $this->assertFalse($result['success']);
         $this->assertSame('REFUND_INVALID_TRANSACTION_TYPE', $result['error_code']);
     }
@@ -332,7 +342,9 @@ class TicketF03WalletSettlementTest extends TestCase
         [$user] = $this->makeUser('F03 Uncertain Refund', 5000, 5000);
         $service = app(CommercialTransactionService::class);
         $payout = $service->executePayoutReservation($user, 400000, 'F03_UNCERTAIN_REFUND', $this->makeVerifiedDestination($user)->id);
-        $result = $service->executeRefund($user, $payout['transaction_reference'], 100000, 'F03_UNCERTAIN_REFUND_KEY');
+        $result = $service->executeAuthorizedRefund($user, $payout['transaction_reference'], 100000, 'F03_UNCERTAIN_REFUND_KEY', [
+            'event_type' => 'approved_administrative_refund', 'event_reference' => 'F03_UNCERTAIN_EVENT', 'policy' => 'approved',
+        ]);
         $this->assertFalse($result['success']);
         $this->assertSame('REFUND_UNCERTAIN_OR_UNSETTLED_TRANSACTION', $result['error_code']);
     }

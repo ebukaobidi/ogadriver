@@ -32,18 +32,24 @@ export default defineConfig({
           },
           {
             urlPattern: /\/api\/jobs\/.*\/complete/,
-            handler: 'NetworkOnly',
-            options: {
-              backgroundSync: {
-                name: 'job-completion-queue',
-                options: {
-                  maxRetentionTime: 24 * 60 // Retry for max 24 Hours
-                }
-              }
-            }
+            handler: 'NetworkOnly'
           },
           {
-            urlPattern: /^https?:\/\/.*\/.*(?:\.html|\/)?$/,
+            urlPattern: ({ request, url }) =>
+              request.destination === 'document'
+              && url.origin === self.location.origin
+              && !/^\/(?:api|sanctum|admin|storage\/driver-documents|wallet|payments)(?:\/|$)/.test(url.pathname)
+              && [
+                '/',
+                '/login',
+                '/register',
+                '/forgot-password',
+                '/terms',
+                '/privacy',
+                '/driving-schools',
+                '/vip-fleet-register',
+                '/driving-schools/',
+              ].some((route) => url.pathname === route || url.pathname.startsWith(route + '/')),
             handler: 'NetworkFirst',
             options: {
               cacheName: 'html-pages',

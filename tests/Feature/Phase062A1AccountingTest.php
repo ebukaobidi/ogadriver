@@ -11,6 +11,7 @@ use App\Models\Transaction;
 use App\Models\TransportJob;
 use App\Models\User;
 use App\Models\Wallet;
+use App\Models\PayoutDestination;
 use App\Services\CommercialTransactionService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
@@ -66,6 +67,13 @@ class Phase062A1AccountingTest extends TestCase
             'status' => 'active',
         ]);
 
+        PayoutDestination::create([
+            'user_id' => $user->id, 'bank_code' => '058', 'bank_name' => 'GTBank',
+            'account_number_last4' => '7890', 'account_number_hash' => hash('sha256', '1234567890|' . $user->id),
+            'account_name_verified' => $user->name, 'verification_status' => 'verified',
+            'provider' => 'paystack', 'provider_verification_reference' => 'NUBAN_TEST_' . $user->id,
+            'recipient_code' => 'RCP_TEST_' . $user->id, 'verified_at' => now(), 'is_authorized' => true,
+        ]);
         return [$user->fresh(), $driver->fresh(), $wallet->fresh()];
     }
 
@@ -189,16 +197,22 @@ class Phase062A1AccountingTest extends TestCase
         ]);
 
         // First full NGN 400 refund succeeds
-        $r1 = $svc->executeRefund($user, $subscriptionDebit->reference, 4000, 'REFUND_KEY_A');
+        $r1 = $svc->executeAuthorizedRefund($user, $subscriptionDebit->reference, 4000, 'REFUND_KEY_A', [
+            'event_type' => 'approved_administrative_refund', 'event_reference' => 'PHASE_REFUND_A', 'policy' => 'approved',
+        ]);
         $this->assertTrue($r1['success']);
 
         // Second refund using a DIFFERENT idempotency key -> rejected (CUMULATIVE_REFUND_EXCEEDS_ORIGINAL)
-        $r2 = $svc->executeRefund($user, $subscriptionDebit->reference, 100, 'REFUND_KEY_B');
+        $r2 = $svc->executeAuthorizedRefund($user, $subscriptionDebit->reference, 100, 'REFUND_KEY_B', [
+            'event_type' => 'approved_administrative_refund', 'event_reference' => 'PHASE_REFUND_B', 'policy' => 'approved',
+        ]);
         $this->assertFalse($r2['success']);
         $this->assertSame('CUMULATIVE_REFUND_EXCEEDS_ORIGINAL', $r2['error_code']);
 
         // Attempting to refund a credit transaction -> rejected (REFUND_INVALID_TRANSACTION_TYPE)
-        $rCredit = $svc->executeRefund($user, $r1['refund_reference'], 100, 'REFUND_KEY_C');
+        $rCredit = $svc->executeAuthorizedRefund($user, $r1['refund_reference'], 100, 'REFUND_KEY_C', [
+            'event_type' => 'approved_administrative_refund', 'event_reference' => 'PHASE_REFUND_C', 'policy' => 'approved',
+        ]);
         $this->assertFalse($rCredit['success']);
         $this->assertSame('REFUND_INVALID_TRANSACTION_TYPE', $rCredit['error_code']);
     }

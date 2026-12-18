@@ -297,9 +297,9 @@ class DriverEligibilityService
             }
             $tx = null;
             if ($sub->transaction_id) {
-                $tx = Transaction::with('wallet')->find($sub->transaction_id);
+                $tx = Transaction::with('wallet')->where('id', $sub->transaction_id)->lockForUpdate()->first();
             } elseif ($sub->payment_reference) {
-                $tx = Transaction::with('wallet')->where('reference', $sub->payment_reference)->first();
+                $tx = Transaction::with('wallet')->where('reference', $sub->payment_reference)->lockForUpdate()->first();
             }
             if (!$tx || !$tx->wallet || (int) $tx->wallet->user_id !== (int) $sub->user_id) {
                 return false;
